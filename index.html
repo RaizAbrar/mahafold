@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MAHAFOLD — Parametric Packaging Engineering Suite</title>
+  <meta name="description" content="MAHAFOLD — parametric packaging dieline generator, blueprint studio, and packaging manager. 1:1 mm SVG/PDF export with 2D/3D preview.">
+  <script>
+    (() => {
+      try {
+        const savedTheme = localStorage.getItem('mahafold_theme');
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const theme = savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : (prefersDark ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+        const savedLang = localStorage.getItem('mahafold_lang');
+        if (savedLang === 'id' || savedLang === 'en') {
+          document.documentElement.setAttribute('lang', savedLang);
+        }
+      } catch {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+
+<body>
+  <div class="maha-shell" id="maha-app">
+
+    <!-- ════════════════════════════════════════════════════════════════
+         VIEW 1 (#/): MAHAFOLD HUB (Page 2 + Page 1 Animated M Mark)
+    ════════════════════════════════════════════════════════════════ -->
+    <section class="maha-view view-hub" id="view-hub" aria-label="MAHAFOLD Launcher">
+      <header class="hub-topbar">
+        <div class="hub-topbar-left k-micro k-muted">
+          <span class="k-reg" aria-hidden="true"></span>
+          <span>SYS / MAHAFOLD REV 1.0</span>
+        </div>
+        <div class="hub-topbar-right">
+          <button type="button" class="k-btn k-btn--ghost js-cmd-open" id="btn-hub-cmd" title="Quick Jump (Ctrl+K)">
+            <span>⌘K</span>
+          </button>
+          <button type="button" class="k-btn k-btn--ghost js-gesture-toggle" id="btn-hub-gesture" aria-pressed="true" title="Experimental Right-Click Gesture Navigation">
+            <span>LAB: RMB</span>
+          </button>
+          <div class="k-seg" role="group" aria-label="Language Switch">
+            <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true">EN</button>
+            <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false">ID</button>
+          </div>
+          <button type="button" class="k-btn js-theme-toggle" aria-label="Toggle color theme">Theme</button>
+        </div>
+      </header>
+
+      <main class="hub-main">
+        <div class="hub-brand" id="hub-brand">
+          <svg class="maha-mark maha-mark--hero" id="hub-maha-mark" viewBox="0 0 96 96" aria-hidden="true">
+            <path class="maha-p1" d="M 4 20 L 18 6 H 34 V 80 L 20 94 H 4 Z"></path>
+            <path class="maha-p2" d="M 34 20 L 48 6 H 62 V 36 L 48 50 H 34 Z"></path>
+            <path class="maha-p3" d="M 62 20 L 76 6 H 92 V 80 L 78 94 H 62 Z"></path>
+          </svg>
+          <div class="hub-brand-text">
+            <h1 class="hub-title" id="hub-maha-title" aria-label="MAHAFOLD"><span class="maha-letter">M</span><span class="maha-letter">A</span><span class="maha-letter">H</span><span class="maha-letter">A</span></h1>
+            <span class="hub-subtitle" id="hub-maha-subtitle">FOLD</span>
+          </div>
+        </div>
+
+        <div class="hub-cards" role="navigation" aria-label="Available Tools">
+          <!-- Card 1: Dieline Generator -->
+          <button type="button" class="hub-card" id="hub-card-dieline">
+            <span class="hub-card-stage" aria-hidden="true">
+              <svg class="hub-card-illus" viewBox="0 0 120 80" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M22 26H46V12H74V26H98V56H74V70H46V56H22Z"></path>
+                <path d="M22 26L12 32V50L22 56"></path>
+                <line x1="46" y1="26" x2="46" y2="56" stroke-dasharray="3 2"></line>
+                <line x1="74" y1="26" x2="74" y2="56" stroke-dasharray="3 2"></line>
+                <line x1="46" y1="26" x2="74" y2="26" stroke-dasharray="3 2"></line>
+                <line x1="46" y1="56" x2="74" y2="56" stroke-dasharray="3 2"></line>
+              </svg>
+            </span>
+            <span class="hub-card-foot">
+              <span class="hub-card-name" data-i18n="hub.dielineTitle">Dieline Generator</span>
+              <span class="hub-card-desc k-muted" data-i18n="hub.dielineDesc">Production-ready 2D &amp; 3D parametric packaging dielines</span>
+            </span>
+          </button>
+
+          <!-- Card 2: Studio Generator -->
+          <button type="button" class="hub-card" id="hub-card-studio">
+            <span class="hub-card-stage" aria-hidden="true">
+              <svg class="hub-card-illus" viewBox="0 0 120 80" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="20" y="18" width="80" height="44"></rect>
+                <line x1="46" y1="18" x2="46" y2="62" stroke-dasharray="3 2"></line>
+                <line x1="74" y1="18" x2="74" y2="62" stroke-dasharray="3 2"></line>
+                <path d="M46 18V8h28v10M46 62v10h28V62"></path>
+                <circle cx="60" cy="40" r="6"></circle>
+                <line x1="50" y1="40" x2="70" y2="40"></line>
+                <line x1="60" y1="30" x2="60" y2="50"></line>
+              </svg>
+            </span>
+            <span class="hub-card-foot">
+              <span class="hub-card-name" data-i18n="hub.studioTitle">Studio Generator</span>
+              <span class="hub-card-desc k-muted" data-i18n="hub.studioDesc">Visual parametric blueprint CAD builder</span>
+            </span>
+          </button>
+
+          <!-- Card 3: Packaging Manager -->
+          <button type="button" class="hub-card" id="hub-card-manager">
+            <span class="hub-card-stage" aria-hidden="true">
+              <svg class="hub-card-illus" viewBox="0 0 120 80" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="22" y="14" width="76" height="52"></rect>
+                <line x1="22" y1="28" x2="98" y2="28"></line>
+                <line x1="46" y1="28" x2="46" y2="66"></line>
+                <line x1="54" y1="38" x2="88" y2="38" stroke-dasharray="3 2"></line>
+                <line x1="54" y1="47" x2="88" y2="47" stroke-dasharray="3 2"></line>
+                <line x1="54" y1="56" x2="76" y2="56" stroke-dasharray="3 2"></line>
+                <rect x="28" y="34" width="12" height="12"></rect>
+              </svg>
+            </span>
+            <span class="hub-card-foot">
+              <span class="hub-card-name" data-i18n="hub.managerTitle">Packaging Manager</span>
+              <span class="hub-card-desc k-muted" data-i18n="hub.managerDesc">Edit EN/ID metadata, custom SVG icons, and local sandbox catalog</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="hub-telemetry-stack">
+          <div class="hub-telemetry k-micro k-muted" data-i18n="hub.statusLine">SELECT WORKSPACE MODULE ■</div>
+          <div class="hub-gesture-hint k-micro k-muted" id="hub-gesture-hint">RMB + DRAG: NAV · RMB + SCROLL: PICK · CTRL+K: JUMP · SHIFT+RMB: BROWSER</div>
+        </div>
+      </main>
+    </section>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         VIEW 2 (#/dieline): DIELINE GENERATOR CATALOG (Page 3 · Public)
+    ════════════════════════════════════════════════════════════════ -->
+    <section class="maha-view view-catalog" id="view-catalog" hidden aria-label="Dieline Generator Catalog">
+      <header class="k-topbar">
+        <div class="topbar-group">
+          <a href="#/" class="k-btn k-btn--ghost topbar-back" data-i18n-title="nav.backHub" aria-label="Back to MAHAFOLD">
+            <span aria-hidden="true">←</span>
+          </a>
+          <a href="#/" class="maha-brand-inline" aria-label="MAHAFOLD">
+            <svg class="maha-mark" viewBox="0 0 96 96" aria-hidden="true">
+              <path d="M 4 20 L 18 6 H 34 V 80 L 20 94 H 4 Z"></path>
+              <path d="M 34 20 L 48 6 H 62 V 36 L 48 50 H 34 Z"></path>
+              <path d="M 62 20 L 76 6 H 92 V 80 L 78 94 H 62 Z"></path>
+            </svg>
+          </a>
+          <div class="catalog-heading-lockup">
+            <span class="catalog-heading-top" data-i18n="catalog.titleTop">DIELINE</span>
+            <strong class="catalog-heading-bottom" data-i18n="catalog.titleBottom">GENERATOR</strong>
+          </div>
+        </div>
+
+        <div class="topbar-group">
+          <div class="k-seg" role="group" aria-label="Language Switch">
+            <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true">EN</button>
+            <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false">ID</button>
+          </div>
+          <button type="button" class="k-btn js-theme-toggle" aria-label="Toggle color theme">Theme</button>
+        </div>
+      </header>
+
+      <div class="catalog-body">
+        <div class="catalog-main" id="catalog-scroll-pane">
+          <div class="catalog-controls">
+            <div class="catalog-search-bar">
+              <svg class="catalog-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input type="search" id="inp-search-dieline" class="catalog-search-input" placeholder="SEARCH PACKAGING NAME, ID, OR TYPE..." data-i18n-placeholder="catalog.searchPlaceholder" autocomplete="off">
+              <span class="catalog-count k-micro k-muted" id="catalog-count">0 SPECIMENS</span>
+            </div>
+
+            <div class="catalog-cat-chips" id="catalog-cat-chips" role="group" aria-label="Filter Category">
+              <button type="button" class="k-btn k-btn--ghost cat-chip is-active" data-cat="ALL" data-i18n="catalog.cat.ALL">All</button>
+              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CARTON" data-i18n="catalog.cat.CARTON">Carton</button>
+              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="TRAY" data-i18n="catalog.cat.TRAY">Tray</button>
+              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="GABLE" data-i18n="catalog.cat.GABLE">Gable</button>
+              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CARRIER" data-i18n="catalog.cat.CARRIER">Bag &amp; Wrap</button>
+              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CUSTOM" data-i18n="catalog.cat.CUSTOM">Custom</button>
+            </div>
+          </div>
+
+          <div class="catalog-grid" id="catalog-grid"></div>
+          <div class="catalog-empty k-micro k-muted is-hidden" id="catalog-empty" data-i18n="catalog.empty">No matching packaging templates found.</div>
+        </div>
+
+        <!-- Tactile Vertical Scroll-Ruler / Category Scrubber (Page 3 Right Edge, Desktop) -->
+        <aside class="catalog-ruler" id="catalog-ruler" aria-label="Category Scroll Scrubber">
+          <div class="ruler-track" id="ruler-track">
+            <div class="ruler-ticks" aria-hidden="true"></div>
+            <div class="ruler-stops" id="ruler-stops">
+              <button type="button" class="ruler-stop is-active" data-ruler-cat="ALL">
+                <span class="ruler-stop-lbl k-micro" data-i18n="catalog.cat.ALL">All</span>
+                <span class="ruler-stop-tick"></span>
+              </button>
+              <button type="button" class="ruler-stop" data-ruler-cat="CARTON">
+                <span class="ruler-stop-lbl k-micro" data-i18n="catalog.cat.CARTON">Carton</span>
+                <span class="ruler-stop-tick"></span>
+              </button>
+              <button type="button" class="ruler-stop" data-ruler-cat="TRAY">
+                <span class="ruler-stop-lbl k-micro" data-i18n="catalog.cat.TRAY">Tray</span>
+                <span class="ruler-stop-tick"></span>
+              </button>
+              <button type="button" class="ruler-stop" data-ruler-cat="GABLE">
+                <span class="ruler-stop-lbl k-micro" data-i18n="catalog.cat.GABLE">Gable</span>
+                <span class="ruler-stop-tick"></span>
+              </button>
+              <button type="button" class="ruler-stop" data-ruler-cat="CARRIER">
+                <span class="ruler-stop-lbl k-micro" data-i18n="catalog.cat.CARRIER">Bag</span>
+                <span class="ruler-stop-tick"></span>
+              </button>
+              <button type="button" class="ruler-stop" data-ruler-cat="CUSTOM">
+                <span class="ruler-stop-lbl k-micro" data-i18n="catalog.cat.CUSTOM">Custom</span>
+                <span class="ruler-stop-tick"></span>
+              </button>
+            </div>
+            <div class="ruler-carriage" id="ruler-carriage" aria-hidden="true">
+              <span class="ruler-carriage-dot"></span>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         VIEW 3 (#/dieline/:id): GENERATOR WORKSPACE (Page 4 · Public)
+    ════════════════════════════════════════════════════════════════ -->
+    <section class="maha-view view-editor" id="view-editor" hidden aria-label="Packaging Dieline Workspace">
+      <header class="k-topbar editor-topbar">
+        <div class="topbar-group editor-topbar-left">
+          <a href="#/dieline" class="k-btn k-btn--ghost topbar-back" data-i18n-title="nav.backCatalog" aria-label="Back to Catalog">
+            <span aria-hidden="true">←</span>
+          </a>
+          <a href="#/" class="maha-brand-inline" aria-label="MAHAFOLD">
+            <svg class="maha-mark" viewBox="0 0 96 96" aria-hidden="true">
+              <path d="M 4 20 L 18 6 H 34 V 80 L 20 94 H 4 Z"></path>
+              <path d="M 34 20 L 48 6 H 62 V 36 L 48 50 H 34 Z"></path>
+              <path d="M 62 20 L 76 6 H 92 V 80 L 78 94 H 62 Z"></path>
+            </svg>
+          </a>
+
+          <div class="editor-title-wrap">
+            <button type="button" class="editor-box-switcher" id="btn-quick-switch" aria-expanded="false" aria-controls="quick-switch-popover" data-i18n-title="editor.switchBox">
+              <span class="editor-box-title-stack">
+                <span class="editor-box-name" id="record-namebar">REVERSE TUCK END BOX</span>
+                <span class="editor-box-sub" data-i18n="editor.sub">generator</span>
+              </span>
+              <svg class="editor-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <span class="k-idchip editor-code-chip" id="record-idchip">TA-RTE</span>
+            <span class="k-micro k-muted editor-dims-inline" id="canvas-info">REVERSE TUCK END BOX · 120 × 40 × 130 mm</span>
+
+            <div class="quick-switch-popover is-hidden" id="quick-switch-popover" role="listbox" aria-label="Quick Switch Packaging"></div>
+          </div>
+        </div>
+
+        <div class="topbar-group editor-topbar-right">
+          <div class="k-seg" role="group" aria-label="Canvas View Mode">
+            <button type="button" class="k-seg-btn is-active" id="btn-mode-2d" aria-pressed="true">2D</button>
+            <button type="button" class="k-seg-btn" id="btn-mode-3d" aria-pressed="false">3D</button>
+          </div>
+
+          <button type="button" class="k-btn k-btn--solid" id="btn-open-export">
+            <span aria-hidden="true">↓</span>
+            <span data-i18n="editor.exportBtn">Export</span>
+          </button>
+
+          <button type="button" class="k-btn" id="btn-copy-svg">
+            <span id="lbl-copy-svg" data-i18n="editor.copySvg">Copy SVG</span>
+          </button>
+
+          <div class="k-seg hide-mobile" role="group" aria-label="Language Switch">
+            <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true">EN</button>
+            <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false">ID</button>
+          </div>
+
+          <button type="button" class="k-btn js-theme-toggle hide-mobile" aria-label="Toggle color theme">Theme</button>
+
+          <button type="button" class="k-btn k-btn--ghost" id="btn-toggle-sidebar" aria-expanded="true" aria-controls="editor-sidebar" data-i18n-title="editor.toggleTools">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18"></rect>
+              <line x1="15" y1="3" x2="15" y2="21"></line>
+            </svg>
+            <span class="show-mobile-inline" data-i18n="editor.toggleTools">Tools</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="editor-workspace" id="editor-workspace">
+        <div class="mobile-overlay" id="mobile-overlay"></div>
+
+        <!-- CENTER: CAD CANVAS STAGE -->
+        <main class="canvas-area">
+          <div class="canvas-wrap" id="canvas-wrap">
+            <svg id="svg-canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+
+            <div class="canvas-3d-stage is-hidden" id="canvas-3d-stage" aria-label="3D Folded Carton Preview">
+              <div class="canvas-3d-host" id="canvas-3d-host"></div>
+
+              <div class="canvas-3d-unsupported is-hidden" id="canvas-3d-unsupported">
+                <span class="k-roletag" data-i18n="editor.unsupported3dTag">3D / NOT AVAILABLE</span>
+                <p class="canvas-3d-unsupported-msg" data-i18n="editor.unsupported3dMsg">3D folding preview supports built-in parametric carton templates. Static preset and custom imported models operate in 2D dieline mode.</p>
+                <button type="button" class="k-btn" id="btn-3d-back-2d" data-i18n="editor.return2d">Return to 2D Dieline</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Contextual Bottom Viewport HUD (2D Zoom & Sheet Readout vs 3D Fold Controls) -->
+          <div class="viewport-hud-bar" id="viewport-hud-2d">
+            <div class="zoom-controls" id="zoom-controls-2d" role="group" aria-label="Canvas Zoom Controls">
+              <button type="button" class="zoom-btn" id="btn-zoom-out" aria-label="Zoom Out" title="Zoom Out">−</button>
+              <div class="zoom-val" id="zoom-val">100%</div>
+              <button type="button" class="zoom-btn" id="btn-zoom-in" aria-label="Zoom In" title="Zoom In">+</button>
+              <button type="button" class="zoom-btn fit-btn" id="btn-fit-view" aria-label="Fit to Screen" title="Fit to Screen">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polyline points="15 3 21 3 21 9"></polyline>
+                  <polyline points="9 21 3 21 3 15"></polyline>
+                  <line x1="21" y1="3" x2="14" y2="10"></line>
+                  <line x1="3" y1="21" x2="10" y2="14"></line>
+                </svg>
+              </button>
+              <button type="button" class="zoom-btn reset-btn" id="btn-reset-view" aria-label="Reset Zoom (100%)" title="Reset Zoom (100%)">1:1</button>
+            </div>
+
+            <div class="dims-overlay" id="dims-overlay">
+              <span class="k-reg" aria-hidden="true"></span>
+              <span class="k-micro k-muted" data-i18n="editor.netOpen">Net Open</span>
+              <span class="dims-val"><span id="sheet-w">-</span> × <span id="sheet-h">-</span> mm</span>
+              <span class="k-micro k-muted" id="sheet-gross"></span>
+            </div>
+          </div>
+
+          <div class="fold-hud is-hidden" id="fold-hud" role="region" aria-label="3D Folding Controls">
+            <button type="button" class="k-btn fold-hud-btn" id="btn-fold-play" aria-label="Play or pause fold animation">▶ Play</button>
+            <div class="fold-slider-group">
+              <label class="k-micro fold-slider-label" for="inp-fold-progress" data-i18n="editor.foldLabel">Fold</label>
+              <input type="range" class="fold-slider" id="inp-fold-progress" min="0" max="100" step="1" value="85">
+              <span class="k-micro fold-val" id="fold-val">85%</span>
+            </div>
+            <div class="fold-quick-btns">
+              <button type="button" class="k-btn fold-hud-btn" id="btn-fold-flat" title="Unfold flat (0%)">0%</button>
+              <button type="button" class="k-btn fold-hud-btn" id="btn-fold-closed" title="Fold closed (100%)">100%</button>
+              <button type="button" class="k-btn fold-hud-btn" id="btn-3d-reset-cam" data-i18n="editor.isoView">Iso View</button>
+            </div>
+            <div class="clash-badge k-micro" id="clash-badge" data-state="clear" role="status" aria-live="polite">
+              <i></i><span id="clash-badge-text" data-i18n="editor.clashClear">Clear</span>
+            </div>
+          </div>
+        </main>
+
+        <!-- RIGHT: SIDEBAR TOOL (Parameters, Constraints, Context-Aware 2D/3D Controls) -->
+        <aside class="editor-sidebar" id="editor-sidebar" aria-label="Sidebar Tool">
+          <div class="sidebar-head">
+            <span class="k-micro sidebar-head-title" data-i18n="editor.sidebarTitle">Parameters &amp; Tools</span>
+            <div class="sidebar-head-mobile-actions">
+              <div class="k-seg show-mobile-flex" role="group" aria-label="Language Switch">
+                <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true">EN</button>
+                <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false">ID</button>
+              </div>
+              <button type="button" class="mobile-drawer-close" id="btn-close-right-drawer" aria-label="Close sidebar">&times;</button>
+            </div>
+          </div>
+
+          <div class="sidebar-scroll">
+            <!-- Section 1: Inner Dimensions -->
+            <div class="section">
+              <div class="section-head">
+                <h2 class="section-label k-micro" data-i18n="editor.secDims">Inner Dimensions</h2>
+                <span class="k-reg" aria-hidden="true"></span>
+              </div>
+              <div id="dims-variable">
+                <div class="field-row" id="row-L">
+                  <label class="field-label k-micro" for="inp-L">
+                    <span><span data-i18n="editor.lenL">Length (L)</span> <span class="field-unit">mm</span></span>
+                    <span class="field-range-hint" id="hint-L"></span>
+                  </label>
+                  <input class="field-input" type="number" id="inp-L" value="120" min="10" max="2000">
+                </div>
+                <div class="field-row" id="row-W">
+                  <label class="field-label k-micro" for="inp-W">
+                    <span><span data-i18n="editor.widW">Width (W)</span> <span class="field-unit">mm</span></span>
+                    <span class="field-range-hint" id="hint-W"></span>
+                  </label>
+                  <input class="field-input" type="number" id="inp-W" value="150" min="10" max="2000">
+                </div>
+                <div class="field-row" id="row-H">
+                  <label class="field-label k-micro" for="inp-H">
+                    <span><span data-i18n="editor.heiH">Height (H)</span> <span class="field-unit">mm</span></span>
+                    <span class="field-range-hint" id="hint-H"></span>
+                  </label>
+                  <input class="field-input" type="number" id="inp-H" value="60" min="10" max="2000">
+                </div>
+                <div id="dims-custom-params"></div>
+              </div>
+
+              <div id="constraint-msg" class="constraint-msg is-hidden" role="alert"></div>
+            </div>
+
+            <!-- Section 2: Bleed & Features -->
+            <div class="section">
+              <div class="section-head">
+                <h2 class="section-label k-micro" data-i18n="editor.secBleed">Bleed &amp; Features</h2>
+                <span class="k-dash" aria-hidden="true"></span>
+              </div>
+              <div class="field-row-grid" id="grid-bleed">
+                <div class="field-row" id="row-bleed">
+                  <label class="field-label k-micro" for="inp-bleed">
+                    <span data-i18n="editor.bleed">Bleed</span> <span class="field-unit">mm</span>
+                  </label>
+                  <input class="field-input" type="number" id="inp-bleed" value="3" min="0" max="20" step="0.5">
+                </div>
+                <div class="field-row is-hidden" id="row-topfold">
+                  <label class="field-label k-micro" for="inp-topfold">
+                    <span data-i18n="editor.topFold">Top Fold</span> <span class="field-unit">mm</span>
+                  </label>
+                  <input class="field-input" type="number" id="inp-topfold" value="40" min="0" max="200" step="1">
+                </div>
+                <div class="field-row is-hidden" id="row-rim">
+                  <label class="field-label k-micro" for="inp-rim">
+                    <span><span data-i18n="editor.rimWidth">Rim Width (T)</span> <span class="field-unit">mm</span></span>
+                    <span class="field-range-hint" id="hint-rim"></span>
+                  </label>
+                  <input class="field-input" type="number" id="inp-rim" value="7" min="4" max="40" step="0.5">
+                </div>
+              </div>
+
+              <div id="paperbag-options" class="paperbag-options is-hidden">
+                <div class="toggle-row">
+                  <span class="toggle-label" id="lbl-tog-handle" data-i18n="editor.withHandle">With Handle Hole</span>
+                  <button type="button" class="toggle" id="tog-handle" data-opt="handle" aria-pressed="false" aria-labelledby="lbl-tog-handle"></button>
+                </div>
+                <div class="field-row-grid is-hidden" id="handle-dims">
+                  <div class="field-row" id="row-hw">
+                    <label class="field-label k-micro" for="inp-hw">
+                      <span data-i18n="editor.holeWidth">Hole Width</span> <span class="field-unit">mm</span>
+                    </label>
+                    <input class="field-input" type="number" id="inp-hw" value="80" min="20" max="200" step="1">
+                  </div>
+                  <div class="field-row" id="row-hh">
+                    <label class="field-label k-micro" for="inp-hh">
+                      <span data-i18n="editor.holeHeight">Hole Height</span> <span class="field-unit">mm</span>
+                    </label>
+                    <input class="field-input" type="number" id="inp-hh" value="25" min="10" max="100" step="1">
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 2B: Interactive Cutouts / Ventilation & Windows -->
+            <div class="section" id="sec-cutouts">
+              <div class="section-head">
+                <h2 class="section-label k-micro">
+                  <span data-i18n="editor.secCutouts">Cutouts / Holes</span>
+                  <span class="k-micro k-muted cutout-count-badge" id="cutouts-count">0</span>
+                </h2>
+                <button type="button" class="k-btn k-btn--ghost cutout-clear-btn is-hidden" id="btn-cutout-clear" data-i18n="editor.cutClear">Clear</button>
+              </div>
+
+              <div class="cutout-quick-shapes" role="group" aria-label="Add Cutout Shape">
+                <button type="button" class="k-btn cutout-add-btn" data-add-cutout="circle" data-i18n-title="editor.cutAddCircle" title="Add Circle Hole">
+                  <svg class="cutout-shape-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg>
+                  <span data-i18n="editor.cutShapeCircle">Circle</span>
+                </button>
+                <button type="button" class="k-btn cutout-add-btn" data-add-cutout="stadium" data-i18n-title="editor.cutAddStadium" title="Add Capsule Hole">
+                  <svg class="cutout-shape-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1.5" y="4.5" width="13" height="7" rx="3.5"/></svg>
+                  <span data-i18n="editor.cutShapeStadium">Capsule</span>
+                </button>
+                <button type="button" class="k-btn cutout-add-btn" data-add-cutout="rect" data-i18n-title="editor.cutAddRect" title="Add Rectangle Hole">
+                  <svg class="cutout-shape-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9"/></svg>
+                  <span data-i18n="editor.cutShapeRect">Rect</span>
+                </button>
+                <button type="button" class="k-btn cutout-add-btn" data-add-cutout="rounded_rect" data-i18n-title="editor.cutAddRound" title="Add Rounded Window">
+                  <svg class="cutout-shape-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="2.5"/></svg>
+                  <span data-i18n="editor.cutShapeRound">Round</span>
+                </button>
+              </div>
+
+              <div class="cutout-empty k-micro k-muted" id="cutout-empty" data-i18n="editor.cutEmpty">Click a shape above to add a window or vent hole.</div>
+              <div class="cutout-list" id="cutout-list" role="list"></div>
+
+              <div class="cutout-editor is-hidden" id="cutout-editor">
+                <div class="cutout-editor-row">
+                  <div class="field-row">
+                    <label class="field-label k-micro" for="cut-shape" data-i18n="editor.cutShapeLbl">Shape</label>
+                    <select class="field-input" id="cut-shape">
+                      <option value="circle" data-i18n="editor.cutShapeCircle">Circle</option>
+                      <option value="stadium" data-i18n="editor.cutShapeStadium">Capsule</option>
+                      <option value="rect" data-i18n="editor.cutShapeRect">Rect</option>
+                      <option value="rounded_rect" data-i18n="editor.cutShapeRound">Round Rect</option>
+                    </select>
+                  </div>
+                  <div class="field-row">
+                    <label class="field-label k-micro" for="cut-panel" data-i18n="editor.cutPanelLbl">Panel</label>
+                    <select class="field-input" id="cut-panel"></select>
+                  </div>
+                </div>
+
+                <div class="cutout-dims-grid" id="cut-dims-circle">
+                  <div class="field-row">
+                    <label class="field-label k-micro" for="inp-cut-dia">
+                      <span data-i18n="editor.cutDia">Diameter</span> <span class="field-unit">mm</span>
+                    </label>
+                    <input class="field-input" type="number" id="inp-cut-dia" min="2" max="1000" step="1">
+                  </div>
+                </div>
+
+                <div class="field-row-grid cutout-dims-grid is-hidden" id="cut-dims-box">
+                  <div class="field-row">
+                    <label class="field-label k-micro" for="inp-cut-w">
+                      <span data-i18n="editor.cutW">Width</span> <span class="field-unit">mm</span>
+                    </label>
+                    <input class="field-input" type="number" id="inp-cut-w" min="2" max="2000" step="1">
+                  </div>
+                  <div class="field-row">
+                    <label class="field-label k-micro" for="inp-cut-h">
+                      <span data-i18n="editor.cutH">Height</span> <span class="field-unit">mm</span>
+                    </label>
+                    <input class="field-input" type="number" id="inp-cut-h" min="2" max="2000" step="1">
+                  </div>
+                  <div class="field-row is-hidden" id="row-cut-r">
+                    <label class="field-label k-micro" for="inp-cut-r">
+                      <span data-i18n="editor.cutR">Radius</span> <span class="field-unit">mm</span>
+                    </label>
+                    <input class="field-input" type="number" id="inp-cut-r" min="0" max="500" step="0.5">
+                  </div>
+                  <div class="field-row" id="row-cut-rot">
+                    <span class="field-label k-micro" data-i18n="editor.cutRotateLbl">Orient</span>
+                    <button type="button" class="k-btn cutout-rot-btn" id="btn-cut-rotate">0° ↻ 90°</button>
+                  </div>
+                </div>
+
+                <div class="field-row-grid">
+                  <div class="field-row">
+                    <label class="field-label k-micro" for="inp-cut-ox">
+                      <span data-i18n="editor.cutOffX">Offset X</span> <span class="field-unit">mm</span>
+                    </label>
+                    <input class="field-input" type="number" id="inp-cut-ox" min="-2000" max="2000" step="0.5">
+                  </div>
+                  <div class="field-row">
+                    <label class="field-label k-micro" for="inp-cut-oy">
+                      <span data-i18n="editor.cutOffY">Offset Y</span> <span class="field-unit">mm</span>
+                    </label>
+                    <input class="field-input" type="number" id="inp-cut-oy" min="-2000" max="2000" step="0.5">
+                  </div>
+                </div>
+
+                <div class="cutout-align-row" role="group" aria-label="Center Alignment">
+                  <button type="button" class="k-btn k-btn--ghost cutout-align-btn" id="btn-cut-cx" data-i18n="editor.cutCenterX">Center X</button>
+                  <button type="button" class="k-btn k-btn--ghost cutout-align-btn" id="btn-cut-cy" data-i18n="editor.cutCenterY">Center Y</button>
+                  <button type="button" class="k-btn k-btn--ghost cutout-align-btn" id="btn-cut-call" data-i18n="editor.cutCenterAll">Center All</button>
+                </div>
+
+                <div class="cutout-array-box">
+                  <div class="cutout-array-head k-micro k-muted" data-i18n="editor.cutPatternHead">Vent / Grid Pattern</div>
+                  <div class="cutout-array-grid">
+                    <div class="field-row">
+                      <label class="field-label k-micro" for="inp-cut-cols" data-i18n="editor.cutCols">Cols</label>
+                      <input class="field-input" type="number" id="inp-cut-cols" min="1" max="20" step="1">
+                    </div>
+                    <div class="field-row">
+                      <label class="field-label k-micro" for="inp-cut-rows" data-i18n="editor.cutRows">Rows</label>
+                      <input class="field-input" type="number" id="inp-cut-rows" min="1" max="20" step="1">
+                    </div>
+                    <div class="field-row">
+                      <label class="field-label k-micro" for="inp-cut-gapx" data-i18n="editor.cutGapX">Gap X</label>
+                      <input class="field-input" type="number" id="inp-cut-gapx" min="1" max="500" step="0.5">
+                    </div>
+                    <div class="field-row">
+                      <label class="field-label k-micro" for="inp-cut-gapy" data-i18n="editor.cutGapY">Gap Y</label>
+                      <input class="field-input" type="number" id="inp-cut-gapy" min="1" max="500" step="0.5">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="cutout-warning is-hidden" id="cutout-warning" role="status"></div>
+              </div>
+            </div>
+
+            <!-- Section 3: 3D Material (ONLY shown when viewMode === '3d') -->
+            <div class="section is-hidden" id="sec-3d-material">
+              <div class="section-head">
+                <h2 class="section-label k-micro" data-i18n="editor.sec3d">3D Material</h2>
+                <span class="k-reg" aria-hidden="true"></span>
+              </div>
+              <div class="field-row" id="row-caliper">
+                <label class="field-label k-micro" for="inp-caliper">
+                  <span><span data-i18n="editor.boardCaliper">Board Caliper</span> <span class="field-unit">mm</span></span>
+                  <span class="field-range-hint">0.2–5.0</span>
+                </label>
+                <input class="field-input" type="number" id="inp-caliper" value="0.5" min="0.2" max="5" step="0.05">
+              </div>
+            </div>
+
+            <!-- Section 4: Display Options & Preview Board -->
+            <div class="section" id="sec-display-options">
+              <div class="section-head">
+                <h2 class="section-label k-micro" data-i18n="editor.secDisplay">Display Options</h2>
+                <span class="k-reg" aria-hidden="true"></span>
+              </div>
+
+              <div id="display-layers-2d">
+                <div class="toggle-row">
+                  <span class="toggle-label-wrap" id="lbl-tog-cut">
+                    <span class="swatch-line swatch-line--cut" aria-hidden="true"></span>
+                    <span class="toggle-label" data-i18n="editor.showCut">Show Cut Lines</span>
+                  </span>
+                  <button type="button" class="toggle on js-opt-toggle" data-opt="cut" aria-pressed="true" aria-labelledby="lbl-tog-cut"></button>
+                </div>
+                <div class="toggle-row">
+                  <span class="toggle-label-wrap" id="lbl-tog-fold">
+                    <span class="swatch-line swatch-line--fold" aria-hidden="true"></span>
+                    <span class="toggle-label" data-i18n="editor.showFold">Show Fold Lines</span>
+                  </span>
+                  <button type="button" class="toggle on js-opt-toggle" data-opt="fold" aria-pressed="true" aria-labelledby="lbl-tog-fold"></button>
+                </div>
+                <div class="toggle-row">
+                  <span class="toggle-label-wrap" id="lbl-tog-bleed">
+                    <span class="swatch-line swatch-line--bleed" aria-hidden="true"></span>
+                    <span class="toggle-label" data-i18n="editor.showBleed">Show Bleed Zone</span>
+                  </span>
+                  <button type="button" class="toggle on js-opt-toggle" data-opt="bleed" aria-pressed="true" aria-labelledby="lbl-tog-bleed"></button>
+                </div>
+                <div class="toggle-row">
+                  <span class="toggle-label" id="lbl-tog-dims" data-i18n="editor.showDims">Show Dimensions</span>
+                  <button type="button" class="toggle on js-opt-toggle" data-opt="dims" aria-pressed="true" aria-labelledby="lbl-tog-dims"></button>
+                </div>
+                <div class="toggle-row">
+                  <span class="toggle-label" id="lbl-tog-labels" data-i18n="editor.showLabels">Show Panel Labels</span>
+                  <button type="button" class="toggle on js-opt-toggle" data-opt="labels" aria-pressed="true" aria-labelledby="lbl-tog-labels"></button>
+                </div>
+                <div class="toggle-row">
+                  <span class="toggle-label" id="lbl-tog-titleblock" data-i18n="editor.showTb">Show Title Block</span>
+                  <button type="button" class="toggle on js-opt-toggle" data-opt="titleblock" aria-pressed="true" aria-labelledby="lbl-tog-titleblock"></button>
+                </div>
+              </div>
+
+              <div class="color-picker-section">
+                <h3 class="field-label k-micro swatch-heading" data-i18n="editor.previewBoard">Preview Board</h3>
+                <div class="color-row">
+                  <button type="button" class="color-btn color-btn--kraft active" data-swatch="kraft" aria-label="Kraft Board" title="Kraft Board"></button>
+                  <button type="button" class="color-btn color-btn--paper" data-swatch="paper" aria-label="White Board" title="White Board"></button>
+                  <button type="button" class="color-btn color-btn--carbon" data-swatch="carbon" aria-label="Carbon Board" title="Carbon Board"></button>
+                  <button type="button" class="color-btn color-btn--accent" data-swatch="accent" aria-label="Teal Stock" title="Teal Stock"></button>
+                  <button type="button" class="color-btn color-btn--stone" data-swatch="stone" aria-label="Stone Stock" title="Stone Stock"></button>
+                  <label class="color-btn color-btn--custom" id="lbl-custom-color" title="Custom Preview Color">
+                    <span class="color-btn-plus" aria-hidden="true">+</span>
+                    <input type="color" id="inp-custom-color" aria-label="Custom Preview Color">
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         VIEW 4 (#/manager): PACKAGING METADATA MANAGER
+    ════════════════════════════════════════════════════════════════ -->
+    <section class="maha-view view-studio-catalog" id="view-studio-catalog" hidden aria-label="Packaging Metadata Manager">
+      <header class="k-topbar">
+        <div class="topbar-group">
+          <a href="#/" class="k-btn k-btn--ghost topbar-back" data-i18n-title="nav.backHub" aria-label="Back to MAHAFOLD">
+            <span aria-hidden="true">←</span>
+          </a>
+          <span class="k-roletag" data-i18n="mgr.tag">MOD-03 / PACKAGING MANAGER</span>
+          <h1 class="mgr-topbar-title" data-i18n="mgr.title">Packaging Metadata &amp; Registry</h1>
+        </div>
+
+        <div class="topbar-group">
+          <button type="button" id="btn-reset-sandbox" class="k-btn" data-i18n="mgr.resetSandbox">Reset Local Data</button>
+          <button type="button" id="btn-restore-builtins" class="k-btn is-hidden">Restore Default Templates</button>
+          <div class="k-seg" role="group" aria-label="Language Switch">
+            <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true">EN</button>
+            <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false">ID</button>
+          </div>
+          <button type="button" class="k-btn js-theme-toggle" aria-label="Toggle color theme">Theme</button>
+        </div>
+      </header>
+
+      <div class="mgr-layout">
+        <!-- Left Column: Searchable Packaging List -->
+        <aside class="mgr-list-pane" aria-label="Packaging Registry List">
+          <div class="mgr-list-head">
+            <input type="search" id="inp-mgr-search" class="field-input" placeholder="Search by EN/ID name, code, or ID..." data-i18n-placeholder="mgr.searchPlaceholder" autocomplete="off">
+            <div class="k-seg mgr-filter-seg" role="group" aria-label="Filter Template Origin">
+              <button type="button" class="k-seg-btn is-active" data-mgr-filter="all" data-i18n="mgr.filterAll">All</button>
+              <button type="button" class="k-seg-btn" data-mgr-filter="builtin" data-i18n="mgr.filterBuiltin">Built-in</button>
+              <button type="button" class="k-seg-btn" data-mgr-filter="custom" data-i18n="mgr.filterCustom">Custom</button>
+            </div>
+          </div>
+          <div class="mgr-list-scroll" id="mgr-list"></div>
+        </aside>
+
+        <!-- Right Column: Bilingual Metadata & Icon Editor -->
+        <main class="mgr-detail-pane" id="mgr-detail-pane">
+          <div class="mgr-detail-inner" id="mgr-detail-inner">
+            <div class="mgr-detail-banner">
+              <div class="mgr-detail-id-group">
+                <span class="mgr-detail-icon" id="mgr-detail-icon" aria-hidden="true"></span>
+                <div>
+                  <div class="mgr-detail-badges">
+                    <span class="k-idchip" id="mgr-badge-origin">BUILT-IN</span>
+                    <span class="k-idchip" id="mgr-badge-key">rtebox</span>
+                  </div>
+                  <h2 class="mgr-detail-heading" id="mgr-detail-heading">REVERSE TUCK END BOX</h2>
+                </div>
+              </div>
+              <div class="mgr-detail-links">
+                <button type="button" class="k-btn k-btn--ghost" id="btn-mgr-open-gen" data-i18n="mgr.openGenerator">Open in Dieline Generator</button>
+                <button type="button" class="k-btn k-btn--ghost is-hidden" id="btn-mgr-edit-geom" data-i18n="mgr.editGeometry">Edit Geometry</button>
+              </div>
+            </div>
+
+            <!-- Bilingual Packaging Identity Form -->
+            <form class="mgr-card" id="form-mgr-meta" novalidate>
+              <div class="section-head">
+                <h3 class="section-label k-micro" data-i18n="mgr.secIdentity">Bilingual Packaging Identity</h3>
+                <span class="k-reg" aria-hidden="true"></span>
+              </div>
+
+              <div class="mgr-bilingual-grid">
+                <div class="field-row">
+                  <label class="field-label k-micro" for="inp-mgr-name-en">
+                    <span data-i18n="mgr.nameEn">Packaging Name (EN)</span>
+                    <span class="field-range-hint">EN</span>
+                  </label>
+                  <input type="text" id="inp-mgr-name-en" class="field-input" maxlength="60" required autocomplete="off">
+                </div>
+                <div class="field-row">
+                  <label class="field-label k-micro" for="inp-mgr-name-id">
+                    <span data-i18n="mgr.nameId">Nama Kemasan (ID)</span>
+                    <span class="field-range-hint">ID</span>
+                  </label>
+                  <input type="text" id="inp-mgr-name-id" class="field-input" maxlength="60" placeholder="Terjemahan Bahasa Indonesia..." autocomplete="off">
+                </div>
+
+                <div class="field-row">
+                  <label class="field-label k-micro" for="inp-mgr-type-en">
+                    <span data-i18n="mgr.typeEn">Packaging Type (EN)</span>
+                    <span class="field-range-hint">EN</span>
+                  </label>
+                  <input type="text" id="inp-mgr-type-en" class="field-input mgr-input-upper" maxlength="40" required autocomplete="off">
+                </div>
+                <div class="field-row">
+                  <label class="field-label k-micro" for="inp-mgr-type-id">
+                    <span data-i18n="mgr.typeId">Tipe Kemasan (ID)</span>
+                    <span class="field-range-hint">ID</span>
+                  </label>
+                  <input type="text" id="inp-mgr-type-id" class="field-input mgr-input-upper" maxlength="40" placeholder="MIS. KARTON / SELIP" autocomplete="off">
+                </div>
+
+                <div class="field-row">
+                  <label class="field-label k-micro" for="inp-mgr-code" data-i18n="mgr.codeUniversal">Packaging Code (Universal)</label>
+                  <input type="text" id="inp-mgr-code" class="field-input mgr-input-mono" maxlength="32" required autocomplete="off">
+                </div>
+                <div class="field-row">
+                  <label class="field-label k-micro" for="inp-mgr-id" data-i18n="mgr.idUniversal">Technical ID (Universal)</label>
+                  <input type="text" id="inp-mgr-id" class="field-input mgr-input-mono" maxlength="40" required autocomplete="off">
+                </div>
+              </div>
+
+              <div class="mgr-card-actions">
+                <button type="submit" class="k-btn k-btn--solid" id="btn-mgr-save" data-i18n="mgr.saveMeta">Save Metadata</button>
+                <button type="button" class="k-btn" id="btn-mgr-reset" data-i18n="mgr.resetMeta">Reset to Default</button>
+              </div>
+            </form>
+
+            <!-- SVG Icon Card -->
+            <div class="mgr-card">
+              <div class="section-head">
+                <h3 class="section-label k-micro" data-i18n="mgr.secIcon">Specimen SVG Icon</h3>
+                <span class="k-dash" aria-hidden="true"></span>
+              </div>
+              <div class="mgr-icon-row">
+                <div class="mgr-icon-box" id="mgr-icon-preview-box" aria-hidden="true"></div>
+                <div class="mgr-card-actions">
+                  <button type="button" class="k-btn" id="btn-mgr-change-icon" data-i18n="mgr.changeIcon">Update SVG Icon</button>
+                  <button type="button" class="k-btn k-btn--ghost is-hidden" id="btn-mgr-reset-icon" data-i18n="mgr.resetIcon">Reset Default Icon</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Danger Zone Card -->
+            <div class="mgr-card mgr-card--danger">
+              <div class="section-head">
+                <h3 class="section-label k-micro" data-i18n="mgr.secDanger">Destructive Action</h3>
+              </div>
+              <p class="mgr-danger-desc k-muted" data-i18n="mgr.dangerDesc">Hide built-in template from catalog or permanently delete custom dieline.</p>
+              <div class="mgr-card-actions">
+                <button type="button" class="k-btn k-btn--danger" id="btn-mgr-delete" data-i18n="mgr.deleteBtn">Delete Packaging...</button>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </section>
+
+    <!-- Non-blocking Top-Center Status Toast -->
+    <div class="status" id="status" role="status" aria-live="polite">Ready</div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       MODAL 1 (Page 5): EXPORT MODAL (SVG / PDF + DISPLAY + TITLE BLOCK)
+  ════════════════════════════════════════════════════════════════ -->
+  <dialog id="export-dialog" class="dieline-dialog export-modal" aria-labelledby="export-modal-title">
+    <div class="export-modal-inner">
+      <div class="export-modal-head">
+        <div class="export-modal-head-left">
+          <h2 class="export-modal-title" id="export-modal-title" data-i18n="export.title">EXPORT</h2>
+          <code class="k-idchip" id="export-modal-code">TA-RTE</code>
+        </div>
+
+        <div class="k-seg export-format-seg" role="group" aria-label="Export File Format">
+          <button type="button" class="k-seg-btn is-active" id="btn-fmt-svg" data-fmt="svg" aria-pressed="true">SVG</button>
+          <button type="button" class="k-seg-btn" id="btn-fmt-pdf" data-fmt="pdf" aria-pressed="false">PDF</button>
+        </div>
+
+        <button type="button" class="dialog-close-btn" id="btn-export-close" aria-label="Close export modal">&times;</button>
+      </div>
+
+      <div class="export-modal-meta-bar">
+        <div class="k-micro k-muted">
+          <span data-i18n="export.fileLabel">Output File</span>:
+          <strong class="export-filename-val" id="export-filename-preview">Brand_Item_Template.svg</strong>
+        </div>
+        <div class="k-micro k-muted" id="export-sheet-summary">Net Open: - × - mm</div>
+      </div>
+
+      <div id="export-constraint-banner" class="constraint-msg constraint-msg--error is-hidden" role="alert"></div>
+
+      <div class="export-modal-grid">
+        <!-- Left Column: Display Options (Synced live with Canvas) -->
+        <div class="export-col export-col--display">
+          <div class="section-head">
+            <h3 class="section-label k-micro" data-i18n="export.displayHead">Display Options</h3>
+            <span class="k-reg" aria-hidden="true"></span>
+          </div>
+
+          <div class="toggle-row">
+            <span class="toggle-label-wrap">
+              <span class="swatch-line swatch-line--cut" aria-hidden="true"></span>
+              <span class="toggle-label" data-i18n="editor.showCut">Show Cut Lines</span>
+            </span>
+            <button type="button" class="toggle on js-opt-toggle" data-opt="cut" aria-pressed="true"></button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label-wrap">
+              <span class="swatch-line swatch-line--fold" aria-hidden="true"></span>
+              <span class="toggle-label" data-i18n="editor.showFold">Show Fold Lines</span>
+            </span>
+            <button type="button" class="toggle on js-opt-toggle" data-opt="fold" aria-pressed="true"></button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label-wrap">
+              <span class="swatch-line swatch-line--bleed" aria-hidden="true"></span>
+              <span class="toggle-label" data-i18n="editor.showBleed">Show Bleed Zone</span>
+            </span>
+            <button type="button" class="toggle on js-opt-toggle" data-opt="bleed" aria-pressed="true"></button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label" data-i18n="editor.showDims">Show Dimensions</span>
+            <button type="button" class="toggle on js-opt-toggle" data-opt="dims" aria-pressed="true"></button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label" data-i18n="editor.showLabels">Show Panel Labels</span>
+            <button type="button" class="toggle on js-opt-toggle" data-opt="labels" aria-pressed="true"></button>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label" data-i18n="editor.showTb">Show Title Block</span>
+            <button type="button" class="toggle on js-opt-toggle" data-opt="titleblock" aria-pressed="true"></button>
+          </div>
+        </div>
+
+        <!-- Right Column: Title Block Record -->
+        <div class="export-col export-col--tb" id="export-settings">
+          <div class="section-head">
+            <h3 class="section-label k-micro" data-i18n="export.tbHead">Title Block Record</h3>
+            <span class="k-dash" aria-hidden="true"></span>
+          </div>
+
+          <div class="field-row-grid">
+            <div class="field-row">
+              <label class="field-label k-micro" for="inp-tb-item" data-i18n="export.tbItem">Item</label>
+              <input class="field-input" type="text" id="inp-tb-item" value="Packaging Box">
+            </div>
+            <div class="field-row">
+              <label class="field-label k-micro" for="inp-tb-brand" data-i18n="export.tbBrand">Brand</label>
+              <input class="field-input" type="text" id="inp-tb-brand" value="Your Brand">
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label k-micro" for="inp-tb-material" data-i18n="export.tbMaterial">Material</label>
+            <input class="field-input" type="text" id="inp-tb-material" value="Art Carton 260 gsm">
+          </div>
+
+          <div class="field-row">
+            <div class="field-label k-micro">
+              <label for="inp-tb-size" data-i18n="export.tbSize">Size (Close / Open)</label>
+              <span class="tb-override-tools is-hidden" id="tb-size-override-wrap">
+                <span class="tb-override-badge" data-i18n="export.tbOverridden">CUSTOM</span>
+                <button type="button" class="tb-reset-link" id="btn-tb-size-reset" data-i18n="export.tbResetAuto">Reset Auto</button>
+              </span>
+            </div>
+            <textarea class="field-input field-input--textarea" id="inp-tb-size" rows="2"></textarea>
+          </div>
+
+          <div class="field-row-grid">
+            <div class="field-row">
+              <label class="field-label k-micro" for="inp-tb-color" data-i18n="export.tbColor">Color</label>
+              <textarea class="field-input field-input--textarea" id="inp-tb-color" rows="2" placeholder="-"></textarea>
+            </div>
+            <div class="field-row">
+              <label class="field-label k-micro" for="inp-tb-qty" data-i18n="export.tbQty">Quantity</label>
+              <textarea class="field-input field-input--textarea" id="inp-tb-qty" rows="2" placeholder="-"></textarea>
+            </div>
+          </div>
+
+          <div class="field-row-grid">
+            <div class="field-row">
+              <label class="field-label k-micro" for="inp-tb-finishing" data-i18n="export.tbFinishing">Finishing</label>
+              <input class="field-input" type="text" id="inp-tb-finishing" value="Lam Doff 1/0, Pond, Lem">
+            </div>
+            <div class="field-row">
+              <label class="field-label k-micro" for="inp-tb-drawing" data-i18n="export.tbDrawing">Drawing By</label>
+              <input class="field-input" type="text" id="inp-tb-drawing" value="MAHAFOLD">
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label k-micro" for="inp-tb-date" data-i18n="export.tbDate">Date</label>
+            <input class="field-input" type="text" id="inp-tb-date" value="">
+          </div>
+
+          <div class="tb-swatch-section">
+            <div class="tb-swatch-head">
+              <span class="field-label k-micro" data-i18n="export.inkSwatches">Ink Swatches (6 Slots)</span>
+              <div class="tb-swatch-presets" role="group" aria-label="Ink Swatch Presets">
+                <button type="button" class="k-btn tb-swatch-preset-btn" id="btn-tb-preset-spot" data-i18n="export.presetSpot">1 Spot</button>
+                <button type="button" class="k-btn tb-swatch-preset-btn" id="btn-tb-preset-cmyk" data-i18n="export.presetCmyk">CMYK</button>
+                <button type="button" class="k-btn tb-swatch-preset-btn" id="btn-tb-preset-clear" data-i18n="export.presetClear">Clear</button>
+              </div>
+            </div>
+            <div class="tb-swatch-list">
+              <div class="tb-swatch-row">
+                <input type="checkbox" class="tb-swatch-check" id="inp-tb-swatch-en-1" aria-label="Enable swatch 1">
+                <input type="color" class="tb-swatch-color" id="inp-tb-swatch-col-1" value="#b3262a" aria-label="Swatch 1 color">
+                <input type="text" class="field-input tb-swatch-name" id="inp-tb-swatch-name-1" placeholder="Spot Red / Ink 1">
+              </div>
+              <div class="tb-swatch-row">
+                <input type="checkbox" class="tb-swatch-check" id="inp-tb-swatch-en-2" aria-label="Enable swatch 2">
+                <input type="color" class="tb-swatch-color" id="inp-tb-swatch-col-2" value="#00aeef" aria-label="Swatch 2 color">
+                <input type="text" class="field-input tb-swatch-name" id="inp-tb-swatch-name-2" placeholder="Cyan / Ink 2">
+              </div>
+              <div class="tb-swatch-row">
+                <input type="checkbox" class="tb-swatch-check" id="inp-tb-swatch-en-3" aria-label="Enable swatch 3">
+                <input type="color" class="tb-swatch-color" id="inp-tb-swatch-col-3" value="#ec008c" aria-label="Swatch 3 color">
+                <input type="text" class="field-input tb-swatch-name" id="inp-tb-swatch-name-3" placeholder="Magenta / Ink 3">
+              </div>
+              <div class="tb-swatch-row">
+                <input type="checkbox" class="tb-swatch-check" id="inp-tb-swatch-en-4" aria-label="Enable swatch 4">
+                <input type="color" class="tb-swatch-color" id="inp-tb-swatch-col-4" value="#fff200" aria-label="Swatch 4 color">
+                <input type="text" class="field-input tb-swatch-name" id="inp-tb-swatch-name-4" placeholder="Yellow / Ink 4">
+              </div>
+              <div class="tb-swatch-row">
+                <input type="checkbox" class="tb-swatch-check" id="inp-tb-swatch-en-5" aria-label="Enable swatch 5">
+                <input type="color" class="tb-swatch-color" id="inp-tb-swatch-col-5" value="#231f20" aria-label="Swatch 5 color">
+                <input type="text" class="field-input tb-swatch-name" id="inp-tb-swatch-name-5" placeholder="Black / Ink 5">
+              </div>
+              <div class="tb-swatch-row">
+                <input type="checkbox" class="tb-swatch-check" id="inp-tb-swatch-en-6" aria-label="Enable swatch 6">
+                <input type="color" class="tb-swatch-color" id="inp-tb-swatch-col-6" value="#0b8e9b" aria-label="Swatch 6 color">
+                <input type="text" class="field-input tb-swatch-name" id="inp-tb-swatch-name-6" placeholder="Spot / Ink 6">
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="export-modal-foot">
+        <button type="button" class="k-btn" id="btn-export-cancel" data-i18n="export.cancel">Cancel</button>
+        <button type="button" class="k-btn k-btn--solid export-primary-cta" id="btn-export-confirm">
+          <span aria-hidden="true">↓</span>
+          <span id="lbl-export-confirm" data-i18n="export.downloadSvg">Download SVG</span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       MODAL 2: DELETE PACKAGING DIALOG (1.5s Hold-to-Confirm)
+  ════════════════════════════════════════════════════════════════ -->
+  <dialog id="delete-dieline-dialog" class="dieline-dialog" aria-labelledby="del-dialog-title">
+    <div class="dieline-dialog-inner">
+      <div class="dieline-dialog-header">
+        <span class="k-roletag k-roletag--danger" data-i18n="del.tag">SYS / DESTRUCTIVE</span>
+        <button type="button" class="dialog-close-btn" id="btn-del-close" aria-label="Close delete dialog">&times;</button>
+      </div>
+      <h3 class="dieline-dialog-title k-head" id="del-dialog-title">
+        <span data-i18n="del.titlePrefix">Delete Dieline</span> "<span id="del-box-label">-</span>"?
+      </h3>
+      <div class="dieline-dialog-meta k-micro k-muted">
+        <code class="k-idchip" id="del-box-id">-</code>
+        <span id="del-box-meta">-</span>
+      </div>
+      <p class="dieline-dialog-desc" data-i18n="del.desc">
+        This removes the specimen from the active catalog. Previously exported SVG and PDF files are unaffected.
+      </p>
+      <button type="button" class="k-btn dieline-backup-link" id="btn-del-backup">
+        <span aria-hidden="true">↓</span>
+        <span data-i18n="del.backup">Download backup (.js)</span>
+      </button>
+      <div class="dieline-dialog-hint k-micro k-muted" id="del-hold-hint" data-i18n="del.hint">
+        Press and hold the delete button for 1.5 seconds to confirm.
+      </div>
+      <div class="del-hold-meter-wrap" id="del-hold-meter-wrap">
+        <div class="del-hold-meter-bar" id="del-hold-meter-bar"></div>
+      </div>
+      <div class="del-hold-status-text k-micro k-muted" id="del-hold-status-text">Hold progress: 0%</div>
+      <div class="sr-only" aria-live="polite" id="del-live-region"></div>
+      <div class="dieline-dialog-actions">
+        <button type="button" class="k-btn dialog-btn" id="btn-del-cancel" data-i18n="del.cancel">Cancel</button>
+        <button type="button" class="k-btn dialog-btn dialog-btn--hold-delete" id="btn-del-hold" aria-describedby="del-hold-hint">
+          <span class="hold-progress" id="del-hold-bar"></span>
+          <span class="hold-label" id="del-hold-label" data-i18n="del.holdBtn">Hold to Delete (1.5s)</span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       MODAL 3: UPDATE DIELINE ICON (SVG) DIALOG
+  ════════════════════════════════════════════════════════════════ -->
+  <dialog id="icon-dieline-dialog" class="dieline-dialog dieline-dialog--icon" aria-labelledby="icon-dialog-title">
+    <div class="dieline-dialog-inner">
+      <div class="dieline-dialog-header">
+        <div class="icon-dialog-tags">
+          <span class="k-roletag" data-i18n="icon.tag">SPEC / SVG ICON</span>
+          <code class="k-idchip" id="icon-box-id">-</code>
+        </div>
+        <button type="button" class="dialog-close-btn" id="btn-icon-close" aria-label="Close icon dialog">&times;</button>
+      </div>
+
+      <h3 class="dieline-dialog-title k-head" id="icon-dialog-title">
+        <span data-i18n="icon.titlePrefix">Update Icon</span> "<span id="icon-box-label">-</span>"
+      </h3>
+
+      <p class="dieline-dialog-desc" data-i18n="icon.desc">
+        Upload an .svg file or paste raw SVG markup. Stroke and fill colors automatically adapt to light, dark, and active themes.
+      </p>
+
+      <div class="icon-preview-section">
+        <div class="icon-preview-grid">
+          <div class="icon-preview-card">
+            <span class="icon-preview-stage" id="icon-preview-default" aria-label="Preview icon default"></span>
+            <span class="bt-meta">
+              <span class="bt-name" id="icon-prev-name-default">Dieline</span>
+              <span class="bt-code k-micro" id="icon-prev-code-default">DL-000</span>
+            </span>
+            <span class="k-micro k-muted icon-prev-state">Default</span>
+          </div>
+          <div class="icon-preview-card icon-preview-card--active">
+            <span class="icon-preview-stage" id="icon-preview-active" aria-label="Preview icon active"></span>
+            <span class="bt-meta">
+              <span class="bt-name" id="icon-prev-name-active">Dieline</span>
+              <span class="bt-code k-micro" id="icon-prev-code-active">DL-000</span>
+            </span>
+            <span class="k-micro icon-prev-state">Active</span>
+          </div>
+        </div>
+      </div>
+
+      <label class="icon-dropzone" id="icon-dropzone" for="inp-icon-file">
+        <input type="file" id="inp-icon-file" accept=".svg,image/svg+xml" class="sr-only">
+        <span class="k-micro" id="icon-file-label" data-i18n="icon.dropLabel">Choose or drag .SVG file here</span>
+      </label>
+
+      <div class="icon-textarea-wrap">
+        <label class="field-label k-micro" for="inp-icon-svg">
+          <span>SVG Markup</span>
+          <span class="field-range-hint">currentColor</span>
+        </label>
+        <textarea class="field-input field-input--textarea icon-svg-textarea" id="inp-icon-svg" rows="4" placeholder='<svg viewBox="0 0 24 24" ...>...</svg>' spellcheck="false"></textarea>
+      </div>
+
+      <div class="constraint-msg constraint-msg--error is-hidden" id="icon-error-msg" role="alert"></div>
+
+      <div class="dieline-dialog-actions">
+        <button type="button" class="k-btn dialog-btn" id="btn-icon-cancel" data-i18n="icon.cancel">Cancel</button>
+        <button type="button" class="k-btn dialog-btn is-hidden" id="btn-icon-reset" data-i18n="icon.reset">Reset Default</button>
+        <button type="button" class="k-btn k-btn--solid dialog-btn" id="btn-icon-save" data-i18n="icon.save">Save Icon</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       PRECISION UX OVERLAYS: CROSSHAIR, RMB GESTURE HUD, CTRL+K PALETTE
+  ════════════════════════════════════════════════════════════════ -->
+  <div class="maha-crosshair is-hidden" id="maha-crosshair" aria-hidden="true">
+    <div class="maha-crosshair-v" id="maha-crosshair-v"></div>
+    <div class="maha-crosshair-h" id="maha-crosshair-h"></div>
+    <div class="maha-crosshair-coord k-micro" id="maha-crosshair-coord">000 × 000</div>
+  </div>
+
+  <!-- Experimental Right-Click 5-Sector Radial Pie Menu HUD -->
+  <div class="rmb-radial is-hidden" id="maha-rmb-radial" role="menu" aria-label="Quick Navigation Radial Menu">
+    <svg class="rmb-radial-svg" id="maha-rmb-svg" viewBox="-165 -165 330 330" width="330" height="330"></svg>
+  </div>
+
+  <!-- Experimental Right-Click + Scroll List Picker HUD (Braun Functionalist Scale) -->
+  <div class="rmb-picker is-hidden" id="maha-rmb-picker" aria-live="polite">
+    <div class="rmb-picker-head k-micro">
+      <span class="rmb-picker-title">
+        <span class="rmb-picker-pip" aria-hidden="true"></span>
+        <span>INDEX / SCROLL</span>
+      </span>
+      <span class="rmb-picker-count" id="rmb-picker-count">00 / 00</span>
+    </div>
+    <div class="rmb-picker-body">
+      <div class="rmb-picker-scale" aria-hidden="true"></div>
+      <div class="rmb-picker-list" id="rmb-picker-list"></div>
+    </div>
+    <div class="rmb-picker-foot k-micro">
+      <span>WHEEL: STEP · RELEASE: OPEN</span>
+      <span class="rmb-picker-meter" aria-hidden="true"><span class="rmb-picker-meter-fill" id="rmb-picker-meter-fill"></span></span>
+    </div>
+  </div>
+
+  <!-- Quick-Jump Command Palette (Ctrl+K) -->
+  <dialog id="cmd-palette-dialog" class="dieline-dialog cmd-palette-modal" aria-label="Quick Jump Command Palette">
+    <div class="cmd-palette-inner">
+      <div class="cmd-palette-head">
+        <span class="k-micro k-muted">⌘K</span>
+        <input type="search" id="inp-cmd-search" class="cmd-palette-input" placeholder="JUMP TO MODULE OR DIELINE..." autocomplete="off">
+        <button type="button" class="dialog-close-btn" id="btn-cmd-close" aria-label="Close quick jump">&times;</button>
+      </div>
+      <div class="cmd-palette-list" id="cmd-palette-list" role="listbox"></div>
+      <div class="cmd-palette-foot k-micro k-muted">
+        <span>↑↓ SELECT · ENTER OPEN · ESC CLOSE</span>
+        <span id="cmd-palette-count">0 ITEMS</span>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+  <script src="https://unpkg.com/svg2pdf.js/dist/svg2pdf.umd.min.js" defer></script>
+  <script type="module" src="src/main.js"></script>
+</body>
+
+</html>

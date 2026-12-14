@@ -1,0 +1,19 @@
+{
+    "name": "mahafold",
+    "version": "1.0.0",
+    "description": "MAHAFOLD — Parametric Packaging Engineering Suite (2D/3D Dieline Generator, Blueprint CAD Studio & Packaging Manager)",
+    "license": "MIT",
+    "type": "module",
+    "engines": {
+        "node": ">=20"
+    },
+    "scripts": {
+        "build": "node scripts/build.mjs",
+        "test:generators": "node scripts/test-generators.mjs",
+        "test:studio": "node scripts/test-studio.mjs",
+        "test:cutouts": "node scripts/test-cutouts.mjs"
+    },
+    "dependencies": {
+        "animejs": "^4.5.0"
+    }
+}

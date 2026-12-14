@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>MAHAFOLD — Automated Unit Test Suite</title>
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #F4F5F7;
+      color: #1D1D1F;
+      margin: 0;
+      padding: 32px;
+    }
+    .card {
+      max-width: 860px;
+      margin: 0 auto;
+      background: #fff;
+      border: 1px solid #E5E5EA;
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.05);
+    }
+    h1 { margin: 0 0 8px 0; font-size: 20px; }
+    .summary {
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    .summary.pass { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; }
+    .summary.fail { background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; }
+    .test-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-bottom: 1px solid #F3F4F6;
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .test-row.pass { color: #065F46; }
+    .test-row.fail { color: #991B1B; background: #FEF2F2; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>MAHAFOLD — Automated Verification Suite</h1>
+    <div id="summary" class="summary">Running tests...</div>
+    <div id="results"></div>
+  </div>
+
+  <script type="module">
+    import { check, rangeFor, isFeasible, snapToValidRange } from '../src/constraints.js';
+    import { createHoldController } from '../src/hold-confirm.js';
+    import {
+      migrateRecord, renameBox, resetBoxLabel, getDefaultBoxLabel,
+      updateBoxMeta, resetBoxMeta, getDefaultBoxMeta,
+      updateBoxIcon, resetBoxIcon, getDefaultBoxIcon,
+      getBox, allBoxes, initRegistry, resetAllLocalCatalogData,
+      RENAMED_BOXES_KEY, BOX_META_OVERRIDES_KEY, CUSTOM_ICONS_KEY, STORAGE_KEY
+    } from '../src/registry.js';
+    import { normalizeThemeIconSvg } from '../src/icon-utils.js';
+    import { CUT_COLOR, FOLD_COLOR, TB_WIDTH, TB_HEIGHT } from '../src/svg-utils.js';
+    import { genTitleBlock, TB_NATIVE_W, TB_NATIVE_H } from '../src/ui.js';
+    import { generateStudioDescriptorCode } from '../src/studio/codegen.js';
+    import { boxtype1Descriptor } from '../src/generators/hingedlidglue6.js';
+    import ttslbDesc, { computeTtslbSpec } from '../src/generators/ttslbbox.js';
+    import gableSlbDesc, { computeGableSlbSpec } from '../src/generators/gableslb.js';
+    import gableAutoLockDesc from '../src/generators/gableautolock.js';
+    import trayHollowWallDesc, { computeTrayHollowWallSpec } from '../src/generators/trayhollowwall.js';
+    import hotdogTrayDesc from '../src/generators/hotdogtray.js';
+    import ttalbDesc, { computeTtalbSpec } from '../src/generators/ttalbbox.js';
+    import hlsltBoxDesc, { computeHlsltSpec } from '../src/generators/hlsltbox.js';
+    import steBoxDesc from '../src/generators/stebox.js';
+    import { savedState } from '../src/state.js';
+    import { RIG_BUILDERS, supports3DFold, getFoldRig } from '../src/viewer3d/rigs-index.js';
+    import { evaluateRigCollisions } from '../src/viewer3d/collision.js';
+
+    const results = [];
+    function test(name, fn) {
+      try {
+        fn();
+        results.push({ name, ok: true });
+      } catch (err) {
+        results.push({ name, ok: false, error: err.message || String(err) });
+      }
+    }
+
+    function assert(cond, msg = 'Assertion failed') {
+      if (!cond) throw new Error(msg);
+    }
+
+    function assertClose(a, b, tol = 1e-4, msg = '') {
+      if (Math.abs(a - b) > tol) {
+        throw new Error(`${msg} Expected ${b}, got ${a}`);
+      }
+    }
+
+    // 1. Constraint Engine tests
+    const bt1Rules = boxtype1Descriptor.constraints;
+
+    test('Box Type 1: H <= 0.5*W passes at (W=200, H=100) [boundary]', () => {
+      const res = check(bt1Rules, { L: 200, W: 200, H: 100 });
+      assert(res.ok === true, 'Boundary (200, 100) should pass');
+    });
+
+    test('Box Type 1: H <= 0.5*W fails at (W=200, H=101)', () => {
+      const res = check(bt1Rules, { L: 200, W: 200, H: 101 });
+      assert(res.ok === false, '(200, 101) should fail');
+      assert(res.errors.length >= 1, 'Should report at least 1 error');
+    });
+
+    test('Box Type 1: 1.5*H <= W <= 3*H passes at W=160, H=80 and fails at W=100 & W=260', () => {
+      assert(check(bt1Rules, { L: 200, W: 160, H: 80 }).ok === true, 'W=160, H=80 should pass');
+      assert(check(bt1Rules, { L: 200, W: 100, H: 80 }).ok === false, 'W=100, H=80 should fail');
+      assert(check(bt1Rules, { L: 200, W: 260, H: 80 }).ok === false, 'W=260, H=80 should fail');
+    });
+
+    test('rangeFor("H") given W=240 and Box Type 1 rules returns { min: 80, max: 120, empty: false }', () => {
+      const r = rangeFor('H', bt1Rules, { L: 200, W: 240, H: 90 }, { min: 20, max: 500 });
+      assertClose(r.min, 80, 1e-4, 'min H');
+      assertClose(r.max, 120, 1e-4, 'max H');
+      assert(r.empty === false, 'empty should be false');
+    });
+
+    test('rangeFor("W") given H=80 and Box Type 1 rules returns { min: 160, max: 240, empty: false }', () => {
+      const r = rangeFor('W', bt1Rules, { L: 200, W: 180, H: 80 }, { min: 40, max: 1000 });
+      assertClose(r.min, 160, 1e-4, 'min W');
+      assertClose(r.max, 240, 1e-4, 'max W');
+      assert(r.empty === false, 'empty should be false');
+    });
+
+    test('Contradictory rules H <= 50 and H >= 80 produce empty: true and isFeasible() === false', () => {
+      const badRules = [
+        { id: 'r1', severity: 'error', op: '<=', terms: { H: 1 }, rhs: 50 },
+        { id: 'r2', severity: 'error', op: '>=', terms: { H: 1 }, rhs: 80 }
+      ];
+      const r = rangeFor('H', badRules, { L: 100, W: 100, H: 60 }, { min: 10, max: 500 });
+      assert(r.empty === true, 'Range should be empty');
+      const feas = isFeasible(badRules, [
+        { key: 'L', min: 10, max: 500, def: 100 },
+        { key: 'W', min: 10, max: 500, def: 100 },
+        { key: 'H', min: 10, max: 500, def: 60 }
+      ]);
+      assert(feas === false, 'isFeasible should return false');
+    });
+
+    test('Floating-point boundary: W=300, H=100 on W - 3*H <= 0 passes within EPS', () => {
+      const res = check(bt1Rules, { L: 200, W: 300, H: 100 });
+      assert(res.ok === true, 'Boundary W=300, H=100 should pass');
+    });
+
+    test('Division-by-zero safety: coefficient 0 for target param is ignored by rangeFor', () => {
+      const r = rangeFor('L', bt1Rules, { L: 200, W: 200, H: 90 }, { min: 40, max: 1000 });
+      assertClose(r.min, 40, 1e-4);
+      assertClose(r.max, 1000, 1e-4);
+      assert(r.empty === false);
+    });
+
+    test('Cross-parameter isolation: W/H violation does not poison unrelated L or rim with empty: true', () => {
+      const thwRules = trayHollowWallDesc.constraints;
+      const rL = rangeFor('L', thwRules, { L: 100, W: 50, H: 50, rim: 7 }, { min: 60, max: 2000 });
+      const rRim = rangeFor('rim', thwRules, { L: 100, W: 50, H: 50, rim: 7 }, { min: 4, max: 40 });
+      assert(rL.empty === false, 'L range must not be marked empty by a W/H rule violation');
+      assertClose(rL.min, 75, 1e-4, 'L min at H=50 should be 75 mm');
+      assert(rRim.empty === false, 'rim range must not be marked empty by a W/H rule violation');
+    });
+
+    test('Severity: "warn" does not set ok: false', () => {
+      const warnRule = [{ id: 'w1', severity: 'warn', op: '<=', terms: { H: 1 }, rhs: 50, message: 'Tall box warning' }];
+      const res = check(warnRule, { L: 100, W: 100, H: 80 });
+      assert(res.ok === true, 'Warn should keep ok: true');
+      assert(res.warnings.length === 1, 'Should have 1 warning');
+    });
+
+    test('snapToValidRange clamps out-of-range value to nearest valid boundary', () => {
+      const snapped = snapToValidRange('H', 150, bt1Rules, { L: 200, W: 240, H: 150 }, { min: 20, max: 500 });
+      assertClose(snapped, 120, 1e-4);
+    });
+
+    // 2. Hold-Confirm tests
+    test('Hold Controller: Release at 1400ms (< 1500ms) does not fire onConfirm and resets progress to 0', () => {
+      let confirmed = 0;
+      let shortPressed = 0;
+      let lastProg = 0;
+      const ctrl = createHoldController({
+        duration: 1500,
+        onProgress: (p) => { lastProg = p; },
+        onConfirm: () => { confirmed++; },
+        onShortPress: () => { shortPressed++; }
+      });
+      ctrl.start(0);
+      ctrl.tick(200);
+      assert(lastProg > 0 && lastProg < 1, 'Progress should be between 0 and 1');
+      ctrl.cancel(200);
+      assert(confirmed === 0, 'Should not confirm at 200ms');
+      assert(shortPressed === 1, 'Release at 200ms should trigger onShortPress');
+      assert(lastProg === 0, 'Progress should reset to 0');
+
+      ctrl.start(1000);
+      ctrl.tick(2400);
+      ctrl.cancel(2400);
+      assert(confirmed === 0, 'Should not confirm at 1400ms');
+      assert(lastProg === 0, 'Progress should reset to 0');
+    });
+
+    test('Hold Controller: Holding past 1500ms fires onConfirm exactly once', () => {
+      let confirmed = 0;
+      const ctrl = createHoldController({
+        duration: 1500,
+        onConfirm: () => { confirmed++; }
+      });
+      ctrl.start(0);
+      ctrl.tick(750);
+      assert(confirmed === 0);
+      ctrl.tick(1500);
+      assert(confirmed === 1, 'Should confirm at 1500ms');
+      ctrl.tick(1800);
+      assert(confirmed === 1, 'Should not fire a second time');
+    });
+
+    // 3. Registry migration, Studio codegen & localStorage CRUD tests (mahafold_*)
+    test('Registry migrateRecord upgrades v1 record to schemaVersion 2 with defaults', () => {
+      const v1 = { id: 'custom-1', label: 'My Box', tables: { cut: [] } };
+      const v2 = migrateRecord(v1);
+      assert(v2.schemaVersion === 2, 'schemaVersion should be 2');
+      assert(Array.isArray(v2.constraints) && v2.constraints.length === 0, 'constraints should default to []');
+      assert(Array.isArray(v2.params) && v2.params.length === 4, 'params should have 4 default entries');
+    });
+
+    test('Studio codegen emits MAHAFOLD header, constraints, and custom params', () => {
+      const code = generateStudioDescriptorCode({
+        id: 'test_bp',
+        label: 'Test Blueprint',
+        topology: 'strip',
+        bleedMode: 'offset',
+        params: [{ key: 'L', label: 'Length', def: 100, min: 30, max: 400 }],
+        constraints: bt1Rules,
+        panels: [{ id: 'p1', name: 'FRONT', shape: 'rect', w: { mode: 'formula', expr: 'L' }, edges: {} }]
+      });
+      assert(code.includes('MAHAFOLD'), 'Generated code should mention MAHAFOLD');
+      assert(code.includes('constraints'), 'Generated code should include constraints');
+      assert(code.includes('"min": 30'), 'Generated code should include custom param min');
+    });
+
+    test('Registry loads 14 built-in Blueprint generators including gableautolock & hotdogtray without lunchbox', () => {
+      initRegistry();
+      const builtins = allBoxes().filter(b => !b.isCustom);
+      assert(builtins.length === 14, `Expected 14 built-ins, got ${builtins.length}`);
+      assert(getBox('lunchbox') === undefined, 'lunchbox must not be registered');
+      assert(getBox('gableslb')?.code === 'TA-GBSL', 'gableslb code must be TA-GBSL');
+      assert(getBox('gableautolock')?.code === 'TA-GBAL', 'gableautolock code must be TA-GBAL');
+      assert(getBox('hotdogtray')?.code === 'TB-HDT', 'hotdogtray code must be TB-HDT');
+    });
+
+    test('renameBox & updateBoxMeta persist with mahafold_* localStorage keys and reset cleanly', () => {
+      assert(STORAGE_KEY.startsWith('mahafold_'), 'STORAGE_KEY must use mahafold_ prefix');
+      assert(RENAMED_BOXES_KEY.startsWith('mahafold_'), 'RENAMED_BOXES_KEY must use mahafold_ prefix');
+      assert(BOX_META_OVERRIDES_KEY.startsWith('mahafold_'), 'BOX_META_OVERRIDES_KEY must use mahafold_ prefix');
+      assert(CUSTOM_ICONS_KEY.startsWith('mahafold_'), 'CUSTOM_ICONS_KEY must use mahafold_ prefix');
+
+      const prevRename = localStorage.getItem(RENAMED_BOXES_KEY);
+      const prevMeta = localStorage.getItem(BOX_META_OVERRIDES_KEY);
+      try {
+        assert(getDefaultBoxLabel('mailerbox') === 'MAILER BOX (LR)', 'Default label should be MAILER BOX (LR)');
+        assert(renameBox('mailerbox', '   ') === false, 'Blank name should be rejected');
+        assert(renameBox('mailerbox', '  Kotak Kirim VIP  ') === true, 'Valid rename should succeed');
+        assert(getBox('mailerbox').label === 'Kotak Kirim VIP', 'Live registry label should update');
+        assert(resetBoxLabel('mailerbox') === true, 'Reset should succeed');
+        assert(getBox('mailerbox').label === 'MAILER BOX (LR)', 'Label should return to default');
+
+        const def = getDefaultBoxMeta('trayhollowwall');
+        assert(def.label === 'TRAY HOLLOW WALL' && def.code === 'TB-THW' && def.customId === 'trayhollowwall', 'Default meta mismatch');
+        assert(updateBoxMeta('trayhollowwall', { label: 'Kotak Kueframe', code: 'KP-014', customId: 'kue-frame', role: 'BAKERY / TRAY' }) === true, 'updateBoxMeta should succeed');
+        assert(getBox('kue-frame')?.id === 'trayhollowwall', 'getBox lookup by edited customId must resolve');
+        assert(getBox('KP-014')?.id === 'trayhollowwall', 'getBox lookup by edited code must resolve');
+
+        initRegistry();
+        const reloaded = getBox('trayhollowwall');
+        assert(reloaded.label === 'Kotak Kueframe' && reloaded.code === 'KP-014', 'Edited metadata must survive reload');
+        assert(resetBoxMeta('trayhollowwall') === true, 'resetBoxMeta should succeed');
+        assert(getBox('trayhollowwall').code === 'TB-THW', 'Metadata should return to defaults');
+      } finally {
+        if (prevRename === null) localStorage.removeItem(RENAMED_BOXES_KEY);
+        else localStorage.setItem(RENAMED_BOXES_KEY, prevRename);
+        if (prevMeta === null) localStorage.removeItem(BOX_META_OVERRIDES_KEY);
+        else localStorage.setItem(BOX_META_OVERRIDES_KEY, prevMeta);
+        initRegistry();
+      }
+    });
+
+    // 4. Theme-adaptive SVG icon normalizer & persistence tests
+    test('normalizeThemeIconSvg normalizes colors to currentColor and strips scripts', () => {
+      const raw = '<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg">' +
+        '<style>.s1{fill:none;stroke:#ff00aa;stroke-width:2px;}</style>' +
+        '<scr' + 'ipt>alert(1)</scr' + 'ipt>' +
+        '<rect class="s1" x="2" y="2" width="60" height="60" onclick="evil()"/>' +
+        '<circle cx="32" cy="32" r="8" style="fill:#123456;"/>' +
+        '</svg>';
+      const res = normalizeThemeIconSvg(raw);
+      assert(res.ok === true, 'Valid SVG should normalize cleanly');
+      assert(!res.svg.includes('<script'), 'Script tags must be stripped');
+      assert(!res.svg.includes('onclick'), 'Event handlers must be stripped');
+      assert(!res.svg.includes('#ff00aa') && !res.svg.includes('#123456'), 'Hardcoded hex colors must be replaced');
+      assert(res.svg.includes('stroke="currentColor"'), 'Stroke must normalize to currentColor');
+      assert(res.svg.includes('fill="currentColor"'), 'Visible fill must normalize to currentColor');
+      assert(normalizeThemeIconSvg('not svg').ok === false, 'Invalid SVG must be rejected');
+    });
+
+    test('updateBoxIcon persists custom theme icon and resetBoxIcon restores default', () => {
+      const prevRaw = localStorage.getItem(CUSTOM_ICONS_KEY);
+      try {
+        const origIcon = getDefaultBoxIcon('rtebox');
+        assert(typeof origIcon === 'string' && origIcon.includes('<svg'), 'Default icon should exist');
+        const norm = normalizeThemeIconSvg('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#e11d48"/></svg>');
+        assert(norm.ok, 'Sample icon should normalize');
+        assert(updateBoxIcon('rtebox', norm.svg) === true, 'updateBoxIcon should succeed');
+        assert(getBox('rtebox').icon === norm.svg, 'Live registry icon should update');
+        assert(resetBoxIcon('rtebox') === true, 'resetBoxIcon should succeed');
+        assert(getBox('rtebox').icon === origIcon, 'Icon should return to default');
+      } finally {
+        if (prevRaw === null) localStorage.removeItem(CUSTOM_ICONS_KEY);
+        else localStorage.setItem(CUSTOM_ICONS_KEY, prevRaw);
+        initRegistry();
+      }
+    });
+
+    // 5. Parametric Geometry Tests (TT-SLB, Gable SLB, Gable ALB, Tray Hollow Wall, Hot Dog Tray, TT-ALB, STE, HL-SLT)
+    test('ttslbbox computes all 6 reference specimens (N=1,2,3 regimes) to <=0.001 mm', () => {
+      const expected = [
+        { L: 100, W: 100, H: 210, netW: 415.5, netH: 396.58 },
+        { L: 150, W: 100, H: 70,  netW: 515.5, netH: 261.58 },
+        { L: 250, W: 200, H: 210, netW: 944.5, netH: 556.58 },
+        { L: 300, W: 100, H: 120, netW: 834.5, netH: 316.58 },
+        { L: 300, W: 90,  H: 120, netW: 814.5, netH: 301.58 },
+        { L: 300, W: 80,  H: 120, netW: 794.5, netH: 284.58 }
+      ];
+      expected.forEach(ex => {
+        const spec = computeTtslbSpec(ex);
+        assertClose(spec.netW, ex.netW, 1e-3, 'spec.netW');
+        assertClose(spec.netH, ex.netH, 1e-3, 'spec.netH');
+        const geom = ttslbDesc.geometry({ L: ex.L, W: ex.W, H: ex.H, bleed: 3 });
+        assertClose(geom.w, ex.netW, 1e-3, 'geom.w');
+        assertClose(geom.h, ex.netH, 1e-3, 'geom.h');
+        assert(geom.outlines[0][geom.outlines[0].length - 1][0] === 'Z', 'Closed perimeter required');
+      });
+    });
+
+    test('gableslb computes all 4 reference specimens to <=0.001 mm', () => {
+      const expected = [
+        { L: 150, W: 150, H: 160, netW: 618.5, netH: 415.0 },
+        { L: 150, W: 150, H: 250, netW: 618.5, netH: 505.0 },
+        { L: 200, W: 200, H: 125, netW: 834.5, netH: 445.0 },
+        { L: 210, W: 70,  H: 70,  netW: 578.5, netH: 193.0 }
+      ];
+      expected.forEach(ex => {
+        const spec = computeGableSlbSpec(ex);
+        assertClose(spec.netW, ex.netW, 1e-3, 'spec.netW');
+        assertClose(spec.netH, ex.netH, 1e-3, 'spec.netH');
+        const geom = gableSlbDesc.geometry({ L: ex.L, W: ex.W, H: ex.H, bleed: 3 });
+        assertClose(geom.w, ex.netW, 1e-3, 'geom.w');
+        assertClose(geom.h, ex.netH, 1e-3, 'geom.h');
+      });
+    });
+
+    test('gableautolock and hotdogtray evaluate cleanly across defaults & board thickness', () => {
+      const gblGeom = gableAutoLockDesc.geometry({ L: 180, W: 120, H: 80, board: 0.42, bleed: 3 });
+      assert(gblGeom.w > 0 && gblGeom.h > 0 && gblGeom.outlines[0].at(-1)[0] === 'Z', 'gableautolock valid outline');
+
+      const hdtGeom = hotdogTrayDesc.geometry({ L: 120, W: 50, H: 35, bleed: 3 });
+      assert(hdtGeom.w > 0 && hdtGeom.h > 0 && hdtGeom.outlines[0].at(-1)[0] === 'Z', 'hotdogtray valid outline');
+      assert(check(hotdogTrayDesc.constraints, { L: 120, W: 30, H: 40 }).ok === false, 'hotdogtray enforces H <= W');
+    });
+
+    // 6. MAHAFOLD Title Block & Cut (#0000FF) / Fold (#C30017) verification
+    test('SVG color & title block constants use #0000FF cut, #C30017 fold, and 12:1 Title Block dimensions (480x40 mm)', () => {
+      assert(CUT_COLOR === '#0000FF', `Expected CUT_COLOR #0000FF, got ${CUT_COLOR}`);
+      assert(FOLD_COLOR === '#C30017', `Expected FOLD_COLOR #C30017, got ${FOLD_COLOR}`);
+      assert(TB_WIDTH === 480 && TB_HEIGHT === 40, `Expected 480x40, got ${TB_WIDTH}x${TB_HEIGHT}`);
+      assertClose(TB_NATIVE_W / TB_NATIVE_H, 12.0, 0.01, 'Native Title Block aspect ratio');
+    });
+
+    test('genTitleBlock renders MAHAFOLD #KepalaGambar with 3-path M logo, 9 columns, swatches/hatches, and approvals', () => {
+      const host = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      const tbGroup = genTitleBlock(host, 20, 30, {
+        item: 'White Paperbag\nHandle',
+        brand: 'Sample Bakery',
+        material: 'Art Carton 250 gsm',
+        size: 'Close: 20 x 10 x 30 cm\nOpen: - cm',
+        color: '1/0\nMerah',
+        finishing: 'Lam Doff 1/0, Pond, Lem',
+        qty: '- pcs\n- pcs/band',
+        drawing: 'MAHAFOLD',
+        date: '14 Dec 2026',
+        swatches: [
+          { active: true, color: '#b3262a', label: 'Merah' },
+          { active: false, color: '#00AEEF', label: '-' },
+          { active: false, color: '#EC008C', label: '-' },
+          { active: false, color: '#FFF200', label: '-' },
+          { active: false, color: '#231F20', label: '-' },
+          { active: false, color: '#0B8E9B', label: '-' }
+        ]
+      });
+      assert(tbGroup && tbGroup.getAttribute('id') === 'KepalaGambar', 'Must render #KepalaGambar group');
+      assert(tbGroup.querySelectorAll('#TB_Logo path').length === 3, 'Must include 3 MAHAFOLD geometric M logo paths');
+      const texts = Array.from(tbGroup.querySelectorAll('text')).map(el => el.textContent);
+      [
+        'Technical Drawing', 'Item', 'Brand', 'Material', 'Size', 'Color',
+        'Finishing', 'Quantity', 'Drawing By', 'Date',
+        'Sample Bakery', 'Merah', 'Approved by Sales', 'Approved by QC'
+      ].forEach(expectedText => {
+        assert(texts.includes(expectedText), `Missing expected text: ${expectedText}`);
+      });
+      assert(tbGroup.querySelector('rect[fill="#b3262a"]') !== null, 'Active swatch slot 1 must fill #b3262a');
+      assert(tbGroup.querySelectorAll('.tb-hatch line.tb-hatch-line').length === 50, 'Expected 50 hatch lines across 5 unused slots');
+      assert(!tbGroup.querySelector('.cut') && !tbGroup.querySelector('.fold'), 'Title block elements must not carry cut/fold classes');
+    });
+
+    test('Tray Hollow Wall (TB-THW): matches 250x130x40 (rim=7) geometry', () => {
+      const refSpec = computeTrayHollowWallSpec({ L: 250, W: 130, H: 40, rim: 7 });
+      assertClose(refSpec.netW, 327.0, 1e-3, 'Reference netW = 327.0 mm');
+      assertClose(refSpec.netH, 453.0, 1e-3, 'Reference netH = 453.0 mm');
+      const g = trayHollowWallDesc.geometry({ L: 250, W: 130, H: 40, rim: 7, bleed: 3 });
+      assertClose(g.w, 327.0, 1e-3, 'geom.w = 327.0 mm');
+      assertClose(g.h, 453.0, 1e-3, 'geom.h = 453.0 mm');
+      assert(g.outlines.length === 1 && g.cuts.length === 8 && g.folds.length === 36, '250x130x40 cuts/folds counts');
+    });
+
+    test('TT-ALB Box (TA-TTAL): computes all 7 reference sizes and enforces L >= 0.8W warning', () => {
+      const regDesc = getBox('ttalbbox');
+      assert(regDesc && regDesc.code === 'TA-TTAL', 'ttalbbox code must be TA-TTAL');
+      const expectedSizes = [
+        { L: 60,  W: 40,  H: 80,  netW: 212.5, netH: 164.75 },
+        { L: 80,  W: 80,  H: 160, netW: 335.5, netH: 316.75 },
+        { L: 120, W: 60,  H: 160, netW: 375.5, netH: 282.75 },
+        { L: 120, W: 60,  H: 240, netW: 375.5, netH: 362.75 },
+        { L: 120, W: 90,  H: 160, netW: 435.5, netH: 336.75 },
+        { L: 180, W: 60,  H: 160, netW: 495.5, netH: 292.75 },
+        { L: 250, W: 120, H: 300, netW: 774.5, netH: 540.75 }
+      ];
+      expectedSizes.forEach(ex => {
+        const spec = computeTtalbSpec(ex);
+        assertClose(spec.netW, ex.netW, 1e-3, 'spec.netW');
+        assertClose(spec.netH, ex.netH, 1e-3, 'spec.netH');
+        const geom = regDesc.geometry({ L: ex.L, W: ex.W, H: ex.H, bleed: 3 });
+        assertClose(geom.w, ex.netW, 1e-3, 'geom.w');
+        assertClose(geom.h, ex.netH, 1e-3, 'geom.h');
+      });
+      const rawGeom = ttalbDesc.geometry({ L: 120, W: 60, H: 160, bleed: 3 });
+      assert(rawGeom.labels.length === 4, 'Must emit 4 panel labels');
+      const resWarn = check(ttalbDesc.constraints, { L: 60, W: 100, H: 120, bleed: 3 });
+      assert(resWarn.warnings.length === 1 && resWarn.warnings[0].rule?.id === 'ttalb-lw-autolock', 'Should warn when L < 0.8 * W');
+    });
+
+    // 7. 3D Folded Carton Rigs (9 Active Models) & Clash Detection
+    test('3D Fold Rigs: all 9 supported templates build valid kinematic trees with 0 collisions at defaults', () => {
+      const expectedIds = [
+        'sleeve', 'rtebox', 'mailerbox', 'traydoublewall', 'trayhollowwall',
+        'ttslbbox', 'ttalbbox', 'gableslb', 'paperbag'
+      ];
+      assert(Object.keys(RIG_BUILDERS).length === 9, `Expected 9 rig builders, got ${Object.keys(RIG_BUILDERS).length}`);
+      assert(supports3DFold('boxtype1') === false && supports3DFold('hotdogtray') === false, '2D-only templates must report supports3DFold === false');
+
+      function verifyNode(node, isRoot = false) {
+        assert(node && typeof node.id === 'string' && node.id.length > 0, 'Node id required');
+        assert(Array.isArray(node.outline) && node.outline.length >= 3, `Panel ${node.id} must have >= 3 vertices`);
+        if (!isRoot) {
+          assert(Array.isArray(node.hinge) && node.hinge.length === 2, `Child ${node.id} must define a 2-point hinge`);
+          const [[x1, y1], [x2, y2]] = node.hinge;
+          assert(Math.hypot(x2 - x1, y2 - y1) > 0.1, `Hinge on ${node.id} degenerate`);
+        }
+        let count = 1;
+        (node.children || []).forEach(ch => { count += verifyNode(ch, false); });
+        return count;
+      }
+
+      expectedIds.forEach(id => {
+        assert(supports3DFold(id) === true, `${id} should support 3D fold`);
+        const defaults = savedState[id] || { L: 150, W: 120, H: 60 };
+        const rig = getFoldRig(id, defaults, 0.5);
+        assert(rig && rig.root, `${id} failed to produce a foldRig`);
+        assert(verifyNode(rig.root, true) >= 3, `${id} should have at least 3 hinged panels`);
+        const clash = evaluateRigCollisions(rig, 1.0);
+        assert(clash.hasCollision === false, `Default preset for ${id} collision: ${clash.messages.join('; ')}`);
+      });
+
+      const bagRig = getFoldRig('paperbag', { L: 130, W: 75, H: 175, topfold: 40, handle: true, hw: 70, hh: 22 }, 0.35);
+      assert(Array.isArray(bagRig.root.holes) && bagRig.root.holes.length === 1, 'Paper Bag handle=true must punch stadium hole');
+    });
+
+    test('3D Clash Detector flags over-travel on invalid Mailer, Tray Hollow Wall, and Paper Bag dimensions', () => {
+      const badMailer = evaluateRigCollisions(getFoldRig('mailerbox', { L: 150, W: 40, H: 40 }, 1.5), 1.0);
+      assert(badMailer.hasCollision === true && badMailer.collidingIds.has('lid-ear-l'), 'Narrow Mailer Box W must trigger lid ear collision');
+
+      const badThw = evaluateRigCollisions(getFoldRig('trayhollowwall', { L: 50, W: 50, H: 50, rim: 24 }, 0.5), 1.0);
+      assert(badThw.hasCollision === true, 'Oversized Tray Hollow Wall rim/height must trigger collision');
+
+      const badBag = evaluateRigCollisions(getFoldRig('paperbag', { L: 130, W: 90, H: 60, topfold: 30 }, 0.35), 1.0);
+      assert(badBag.hasCollision === true, 'Paper Bag with H < W must trigger bottom collision');
+    });
+
+    test('STE Box (TA-STE) & HL-SLT Box (TB-EKT6): registered with accurate geometry', () => {
+      const steDescReg = getBox('stebox');
+      assert(steDescReg && steDescReg.code === 'TA-STE', 'stebox code must be TA-STE');
+      const steGeom = steDescReg.geometry({ L: 100, W: 100, H: 75, bleed: 3 });
+      assertClose(steGeom.w, 415.5, 0.01, 'stebox w');
+      assertClose(steGeom.h, 304.25, 0.01, 'stebox h');
+
+      const hlDescReg = getBox('hlsltbox');
+      assert(hlDescReg && hlDescReg.code === 'TB-EKT6', 'hlsltbox code must be TB-EKT6');
+      const tallSpec = computeHlsltSpec({ L: 250, W: 200, H: 200 });
+      assert(tallSpec.earHBase > 90 && tallSpec.tabTotalW > 38, 'Tall 250x200x200 must scale earHBase and tabTotalW');
+    });
+
+    // Render results
+    const summaryEl = document.getElementById('summary');
+    const resultsEl = document.getElementById('results');
+    const passed = results.filter(r => r.ok).length;
+    const failed = results.length - passed;
+
+    summaryEl.className = `summary ${failed === 0 ? 'pass' : 'fail'}`;
+    summaryEl.textContent = `${passed} / ${results.length} tests passed (${failed} failed)`;
+
+    results.forEach(r => {
+      const row = document.createElement('div');
+      row.className = `test-row ${r.ok ? 'pass' : 'fail'}`;
+      row.textContent = `${r.ok ? '[PASS]' : '[FAIL]'} ${r.name}${r.error ? ' — ' + r.error : ''}`;
+      resultsEl.appendChild(row);
+    });
+  </script>
+</body>
+</html>

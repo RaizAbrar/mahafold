@@ -1,0 +1,24 @@
+Options -Indexes
+
+# Pastikan ES Modules (.js / .mjs) tidak diblokir MIME type
+AddType application/javascript .js .mjs
+
+# Blokir akses langsung ke dotfiles (kecuali .well-known)
+RedirectMatch 404 /\.(?!well-known)
+
+# Rewrite /studio -> /tools/studio.html
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^studio/?$ /tools/studio.html [L]
+  RewriteRule ^studio/.*$ /tools/studio.html [L]
+</IfModule>
+
+# Cache control: HTML selalu segar, aset statis di-cache
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+  <FilesMatch "\.(css|js|mjs|svg)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+</IfModule>
