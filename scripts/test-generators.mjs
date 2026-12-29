@@ -39,6 +39,12 @@ for (const id of EXPECTED_IDS) {
   assert.ok(desc.code && !seenCodes.has(desc.code), `Duplicate or empty filing code for '${id}': ${desc.code}`);
   seenCodes.add(desc.code);
   assert.ok(desc.blueprint && typeof desc.blueprint === 'object', `Generator '${id}' must expose STUDIO_BLUEPRINT`);
+  // The same label feeds the canvas, title block and exported filename.
+  const size = desc.sizeLabel({ L: 125.5, W: 80, H: 60 });
+  assert.equal(size, id === 'sleeve' ? '125.5 × 80 mm' : '125.5 × 80 × 60 mm', id);
+  for (const rule of desc.constraints || []) {
+    assert.doesNotMatch(rule.message || '', /Ã—|Â°|Â·|â‰¥/, `${id} has a corrupted dimension symbol`);
+  }
 }
 
 assert.equal(getBox('gableslb').code, 'TA-GBSL', 'gableslb code should be TA-GBSL');

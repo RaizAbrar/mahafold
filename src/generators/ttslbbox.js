@@ -128,10 +128,10 @@ export function limitsTtslbMm(L, W, H) {
   if (errors.length === 0) {
     const s = computeTtslbSpec({ L, W, H });
     if (s.N > 1) {
-      warnings.push(`Rezim Multi-Lock (${s.N}Ã— Hooks & Slots): L/W = ${(L / W).toFixed(2)} â‰¥ ${(s.N + 0.5).toFixed(1)}.`);
+      warnings.push(`Rezim Multi-Lock (${s.N}× Hooks & Slots): L/W = ${(L / W).toFixed(2)} ≥ ${(s.N + 0.5).toFixed(1)}.`);
     }
     if (s.bevelClamped) {
-      warnings.push(`Sudut bevel bawah non-45Â° (${s.bevelDeg.toFixed(1)}Â°, D=${s.D} mm) karena L < 1,5Â·W.`);
+      warnings.push(`Sudut bevel bawah non-45° (${s.bevelDeg.toFixed(1)}°, D=${s.D} mm) karena L < 1,5·W.`);
     }
     if (s.dustClamped) {
       warnings.push(`Tinggi dust flap atas dibatasi ke L/2 (${s.hDust.toFixed(1)} mm) agar tidak bertabrakan.`);
@@ -165,7 +165,7 @@ export const STUDIO_BLUEPRINT = {
       "op": ">=",
       "rhs": 0,
       "severity": "warn",
-      "message": "Length (L) is shorter than 0.9Ã— Width (W); verify central snap-lock hook clearance."
+      "message": "Length (L) is shorter than 0.9× Width (W); verify central snap-lock hook clearance."
     }
   ],
   "variables": [
@@ -434,7 +434,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

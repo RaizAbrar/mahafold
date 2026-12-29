@@ -1,5 +1,5 @@
 ﻿/**
- * Gable Box Auto-Lock Bottom (gableautolock) â€” Packaging Dieline Descriptor
+ * Gable Box Auto-Lock Bottom (gableautolock) — Packaging Dieline Descriptor
  * MAHAFOLD — Parametric Blueprint Template
  * (covering L, W, H isolation, small/large extremes, and board thickness 0.42 vs 0.55 mm).
  * Topology: Strip / Tube (4 body panels + glue flap + gable roof/handle + auto-lock bottom)
@@ -1131,7 +1131,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: STUDIO_BLUEPRINT.bleedMode,
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

@@ -1,5 +1,5 @@
 ﻿/**
- * Sleeve Bag (sleeve) â€” Packaging Dieline Descriptor
+ * Sleeve Bag (sleeve) — Packaging Dieline Descriptor
  * MAHAFOLD — Parametric Blueprint Template
  * Topology: Strip / Tubular Carton
  */
@@ -64,7 +64,7 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} mm`,
+  sizeLabel: v => `${v.L} × ${v.W} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }
