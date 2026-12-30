@@ -1,23 +1,30 @@
 /**
- * MAHAFOLD — Studio Generator v2 Controller
+ * MAHAFOLD — Generator Studio v2 Controller
  * Compact 100dvh Figma/CAD-style visual packaging dieline studio.
  */
 
 import { clamp, round3 } from '../primitives.js';
+import { getOffsetPath } from '../offset-path.js';
+import { saveStudio3DHandoff } from '../viewer3d/fold3d-store.js';
 import {
   ALLOWED_FUNCS,
   normalizeRule,
   evalRule,
-  validateRule
+  evalCondition,
+  validateRule,
+  validateCondition
 } from './expr.js';
 import {
   evaluateBlueprint,
+  resolveEdgeAttachment,
   validateBlueprintGeometry,
   createStarterBlueprint,
   buildEvaluationScope,
   getBaseEdgeSpecs,
   walkBlueprintPanels,
   getEditableParamDefs,
+  convertExtraFoldPresetToPath,
+  convertCutoutPresetToPath,
   STRESS_TEST_CASES,
   DEFAULT_STUDIO_ICON
 } from './blueprint.js';
@@ -36,7 +43,9 @@ import {
   saveCustomBox,
   updateCustomBox
 } from '../registry.js';
-import { bindLangSwitchers } from '../i18n.js';
+import { bindLangSwitchers, t, getLang } from '../i18n.js';
+import { registerStudioI18n } from './studio-i18n.js';
+registerStudioI18n();
 import {
   animateStudioWorkspaceIn,
   animateStudioPlot,
@@ -66,36 +75,23 @@ const STUDIO_ICONS = {
   reset: `<svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 10a6 6 0 1 0 1.8-4.2L4 7.5"/><path d="M4 3.5v4h4"/></svg>`
 };
 
-const EDGE_TYPE_SHORT = {
-  none: 'Lurus',
-  arch_flap: 'Busur',
-  glue: 'Lem',
-  tuck_end: 'Tuck',
-  dust_stepped: 'Dust',
-  dust_tapered: 'Miring',
-  rect_flap: 'Persegi',
-  custom: 'Custom'
-};
-
-const SIDE_LABELS_ID = {
-  top: 'Atas',
-  bottom: 'Bawah',
-  left: 'Kiri',
-  right: 'Kanan',
-  outer: 'Luar'
-};
-
-const SHAPE_LABELS_ID = {
-  rect: 'Persegi',
-  trapezoid: 'Trapesium',
-  triangle: 'Limas',
-  polygon: 'Poligon'
-};
+function getEdgeTypeShort(typeKey) {
+  const k = typeKey || 'none';
+  return t(`st.edgeType.${k}`);
+}
 
 function getSideLabel(edgeKey) {
-  if (SIDE_LABELS_ID[edgeKey]) return SIDE_LABELS_ID[edgeKey];
+  if (
+    edgeKey === 'top' || edgeKey === 'bottom' || edgeKey === 'left' || edgeKey === 'right' ||
+    edgeKey === 'top_l' || edgeKey === 'top_r' || edgeKey === 'bot_l' || edgeKey === 'bot_r'
+  ) {
+    return t(`st.side.${edgeKey}`);
+  }
+  if (edgeKey === 'outer') {
+    return getLang() === 'id' ? 'Luar' : 'Outer';
+  }
   if (typeof edgeKey === 'string' && /^e\d+$/.test(edgeKey)) {
-    return `Sisi ${Number(edgeKey.slice(1)) + 1}`;
+    return t('st.side.edge', { idx: Number(edgeKey.slice(1)) + 1 });
   }
   return edgeKey || '';
 }
@@ -108,7 +104,9 @@ let editBoxId = null;
 let activeRailSection = 'structure'; // 'structure' | 'folds' | 'vars' | 'meta'
 let isLeftCollapsed = false;
 let isRightCollapsed = false;
-let newPanelInitShape = 'rect'; // 'rect' | 'trapezoid' | 'triangle'
+let mobileSheet = 'none'; // 'none' | 'left' | 'right'
+const mqMobileStudio = window.matchMedia('(max-width: 960px)');
+let newPanelInitShape = 'rect'; // 'rect' | 'trapezoid' | 'triangle' | 'hexagon' | 'octagon'
 
 let selectedTarget = {
   kind: 'edge', // 'edge' | 'panel' | 'cutout' | 'seamFold'
@@ -122,6 +120,7 @@ let selectedTarget = {
 let inspectorEdgeTab = 'cut'; // 'cut' | 'fold'
 let expandedStepIdx = 0;
 let expandedExtraFoldIdx = 0;
+let expandedPathStepKey = '';
 
 let viewOpts = {
   cut: true,
@@ -136,6 +135,173 @@ let viewOpts = {
 
 let refOverlaySvgMarkup = '';
 let refOverlayOpacity = 0.4;
+let refOverlayCalib = {
+  scaleMode: 'mm', // 'mm' | 'pt' | 'custom'
+  customScale: 1,
+  offsetX: 0,
+  offsetY: 0,
+  rotate: 0,
+  flipX: false,
+  opacity: 0.4
+};
+
+const STUDIO_DRAFT_PREFIX = 'mahafold_studio_draft_v1::';
+let isDirty = false;
+let savedSnapshotJson = '';
+let draftSaveTimer = null;
+let lazyValidationTimer = null;
+let lastValidationReport = null;
+let activeCenterTabId = 'view-tab-canvas';
+let stressTabDirty = true;
+let codeTabDirty = true;
+
+function getDraftStorageKey() {
+  return `${STUDIO_DRAFT_PREFIX}${editBoxId || 'new'}`;
+}
+
+function syncDirtyUi() {
+  const dot = document.getElementById('hdr-dirty-dot');
+  if (dot) dot.hidden = !isDirty;
+}
+
+function markBaselineSaved() {
+  savedSnapshotJson = JSON.stringify(blueprint);
+  isDirty = false;
+  syncDirtyUi();
+}
+
+function clearActiveDraft() {
+  try { localStorage.removeItem(getDraftStorageKey()); } catch { /* ignore */ }
+}
+
+function scheduleDraftSave() {
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => {
+    draftSaveTimer = null;
+    if (!isDirty) return;
+    try {
+      localStorage.setItem(getDraftStorageKey(), JSON.stringify({
+        savedAt: Date.now(),
+        editBoxId: editBoxId || null,
+        blueprint
+      }));
+    } catch { /* quota full or disabled */ }
+  }, 450);
+}
+
+function checkDirtyAgainstBaseline() {
+  const curJson = JSON.stringify(blueprint);
+  const nextDirty = Boolean(savedSnapshotJson && curJson !== savedSnapshotJson);
+  if (nextDirty !== isDirty) {
+    isDirty = nextDirty;
+    syncDirtyUi();
+  }
+  if (isDirty) scheduleDraftSave();
+}
+
+function showDraftRecoveryIfExists() {
+  const banner = document.getElementById('draft-recovery-banner');
+  const textEl = document.getElementById('draft-recovery-text');
+  if (!banner) return;
+  try {
+    const raw = localStorage.getItem(getDraftStorageKey());
+    if (!raw) { banner.hidden = true; return; }
+    const parsed = JSON.parse(raw);
+    if (!parsed?.blueprint || typeof parsed.blueprint !== 'object') {
+      banner.hidden = true;
+      return;
+    }
+    const when = parsed.savedAt ? new Date(parsed.savedAt).toLocaleTimeString(getLang() === 'id' ? 'id-ID' : 'en-US', { hour: '2-digit', minute: '2-digit' }) : '';
+    const name = parsed.blueprint.label || parsed.blueprint.id || 'Draft';
+    if (textEl) {
+      textEl.textContent = t('st.draft.found', { name, when: when ? ` (${when})` : '' });
+    }
+    banner.hidden = false;
+  } catch {
+    banner.hidden = true;
+  }
+}
+
+function generateCatalogIconSvgFromGeom(geom) {
+  if (!geom || !Array.isArray(geom.outlines) || !geom.outlines[0]) return DEFAULT_STUDIO_ICON;
+  const vbSize = 32;
+  const pad = 3.5;
+  const gw = Math.max(1, Number(geom.w) || 100);
+  const gh = Math.max(1, Number(geom.h) || 100);
+  const scale = Math.min((vbSize - pad * 2) / gw, (vbSize - pad * 2) / gh);
+  const cx = vbSize / 2;
+  const cy = vbSize / 2;
+
+  const fmt = (n) => Number(n.toFixed(2));
+  const mapCmds = (cmds) => {
+    if (!Array.isArray(cmds)) return '';
+    return cmds.map(c => {
+      if (!Array.isArray(c) || c.length === 0) return '';
+      const t = c[0];
+      if (t === 'Z' || t === 'z') return 'Z';
+      const coords = [];
+      for (let i = 1; i + 1 < c.length; i += 2) {
+        coords.push(fmt(cx + c[i] * scale), fmt(cy + c[i + 1] * scale));
+      }
+      return `${t}${coords.join(' ')}`;
+    }).join('');
+  };
+
+  const outD = mapCmds(geom.outlines[0]);
+  const cutDs = (geom.cuts || []).slice(0, 12).map(c => {
+    const d = mapCmds(c);
+    return d ? `<path d="${d}" stroke="currentColor" stroke-width="0.9" fill="none"/>` : '';
+  }).join('');
+  const foldDs = (geom.folds || []).slice(0, 24).map(f => {
+    if (Array.isArray(f) && typeof f[0] === 'number' && f.length >= 4) {
+      return `<line x1="${fmt(cx + f[0] * scale)}" y1="${fmt(cy + f[1] * scale)}" x2="${fmt(cx + f[2] * scale)}" y2="${fmt(cy + f[3] * scale)}" stroke="currentColor" stroke-width="0.8" stroke-dasharray="1.8 1.5" opacity="0.72"/>`;
+    }
+    const d = mapCmds(f);
+    return d ? `<path d="${d}" stroke="currentColor" stroke-width="0.8" stroke-dasharray="1.8 1.5" fill="none" opacity="0.72"/>` : '';
+  }).join('');
+
+  return `<svg class="bt-icon" viewBox="0 0 ${vbSize} ${vbSize}" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="${outD}"/>${foldDs}${cutDs}</svg>`;
+}
+
+function mirrorEdgeObjAlongS(edgeObj) {
+  const cloned = cloneDeep(edgeObj || { type: 'none' });
+  const flipRule = (val) => {
+    if (val === undefined || val === null) return val;
+    if (typeof val === 'number') return { mode: 'formula', expr: `edgeLen - (${val})` };
+    if (typeof val === 'string') return { mode: 'formula', expr: `edgeLen - (${val})` };
+    if (val && typeof val === 'object') {
+      if (val.mode === 'fixed' && Number.isFinite(Number(val.value))) {
+        return { mode: 'formula', expr: `edgeLen - (${Number(val.value)})` };
+      }
+      if (val.mode === 'formula' && val.expr) {
+        return { ...val, expr: `edgeLen - (${val.expr})` };
+      }
+    }
+    return val;
+  };
+  const flipSingle = (att) => {
+    if (!att || typeof att !== 'object') return;
+    if (att.creaseStartInset !== undefined || att.creaseEndInset !== undefined) {
+      const s0 = att.creaseStartInset;
+      att.creaseStartInset = att.creaseEndInset;
+      att.creaseEndInset = s0;
+    }
+    if (Array.isArray(att.extraFolds)) {
+      att.extraFolds.forEach(ef => {
+        if (!ef || typeof ef !== 'object') return;
+        if (ef.sRule !== undefined) ef.sRule = flipRule(ef.sRule);
+        if (ef.s1Rule !== undefined) ef.s1Rule = flipRule(ef.s1Rule);
+        if (ef.s2Rule !== undefined) ef.s2Rule = flipRule(ef.s2Rule);
+        if (ef.startSRule !== undefined) ef.startSRule = flipRule(ef.startSRule);
+      });
+    }
+    if (Array.isArray(att.cases)) {
+      att.cases.forEach(c => flipSingle(c?.edge));
+    }
+  };
+  flipSingle(cloned);
+  return cloned;
+}
 
 const undoStack = [];
 const redoStack = [];
@@ -144,6 +310,252 @@ const MAX_HISTORY = 40;
 let activeFxBinding = null;
 let lastPopoverTrigger = null;
 let uidCounter = 1;
+let lastEvalGeom = null;
+let selectedEdgeBranch = {
+  panelId: null,
+  edgeKey: null,
+  caseId: null // null = ELSE (Default)
+};
+
+// ---------- UI State: Collapsible Tree, Mobile Focus Zoom & Desktop Measure Tool ----------
+let toastHideTimer = null;
+const expandedPanelIds = new Set();
+let hasSeededExpandedPanel = false;
+let seamFoldsExpanded = false;
+let preSheetView = null;
+let prevMobileSheet = 'none';
+
+let measureActive = false;
+let measurePtA = null; // { x, y, snapped }
+let measurePtB = null;
+let measureHoverPt = null;
+let lastCanvasOrigin = { cx: 0, cy: 0, totalW: 200, totalH: 200 };
+
+function capturePreSheetView() {
+  if (!preSheetView) {
+    preSheetView = {
+      zoom: viewOpts.zoom,
+      panX: viewOpts.panX,
+      panY: viewOpts.panY
+    };
+  }
+}
+
+function restorePreSheetView() {
+  if (preSheetView) {
+    viewOpts.zoom = preSheetView.zoom;
+    viewOpts.panX = preSheetView.panX;
+    viewOpts.panY = preSheetView.panY;
+    preSheetView = null;
+    applyCanvasTransform();
+  }
+}
+
+function getSelectedTargetBoundsMM(geom) {
+  if (!geom?.hitMap) return null;
+  if (selectedTarget.kind === 'edge') {
+    const eh = geom.hitMap.edges?.find(e => e.panelId === selectedTarget.panelId && e.edgeKey === selectedTarget.edgeKey);
+    if (eh) {
+      return {
+        minX: Math.min(eh.x1, eh.x2), maxX: Math.max(eh.x1, eh.x2),
+        minY: Math.min(eh.y1, eh.y2), maxY: Math.max(eh.y1, eh.y2)
+      };
+    }
+  } else if (selectedTarget.kind === 'seamFold') {
+    const sf = geom.hitMap.seamFolds?.find(s => s.id === selectedTarget.seamId);
+    if (sf) {
+      return {
+        minX: Math.min(sf.x1, sf.x2), maxX: Math.max(sf.x1, sf.x2),
+        minY: Math.min(sf.y1, sf.y2), maxY: Math.max(sf.y1, sf.y2)
+      };
+    }
+  } else if (selectedTarget.kind === 'cutout') {
+    const hc = geom.hitMap.cutouts?.find(c => c.id === selectedTarget.cutoutId);
+    if (hc && Array.isArray(hc.cmds)) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      hc.cmds.forEach(cmd => {
+        if (!Array.isArray(cmd)) return;
+        for (let i = 1; i + 1 < cmd.length; i += 2) {
+          if (cmd[i] < minX) minX = cmd[i];
+          if (cmd[i] > maxX) maxX = cmd[i];
+          if (cmd[i + 1] < minY) minY = cmd[i + 1];
+          if (cmd[i + 1] > maxY) maxY = cmd[i + 1];
+        }
+      });
+      if (Number.isFinite(minX)) return { minX, maxX, minY, maxY };
+    }
+  } else if (selectedTarget.kind === 'panel') {
+    const ph = geom.hitMap.panels?.find(p => p.id === selectedTarget.panelId);
+    if (ph) {
+      return { minX: ph.xL, maxX: ph.xR, minY: ph.yT, maxY: ph.yB };
+    }
+  }
+  return null;
+}
+
+function focusCanvasOnSelectedTarget() {
+  if (!mqMobileStudio.matches || mobileSheet === 'none') return;
+  const vp = document.getElementById('studio-viewport');
+  if (!vp || !lastEvalGeom) return;
+  const b = getSelectedTargetBoundsMM(lastEvalGeom);
+  if (!b) return;
+
+  const vw = vp.clientWidth || 360;
+  const vh = vp.clientHeight || 640;
+  const sheetH = Math.round(window.innerHeight * 0.58);
+  const topVisH = Math.max(120, vh - sheetH);
+  const targetCenterY = topVisH * 0.52;
+
+  const objW = Math.max(32, (b.maxX - b.minX) + 54);
+  const objH = Math.max(32, (b.maxY - b.minY) + 54);
+  const fitZoom = Math.min(
+    (vw - 44) / (objW * PX_PER_MM),
+    (topVisH - 36) / (objH * PX_PER_MM)
+  );
+  const nextZoom = Math.max(0.55, Math.min(2.6, Math.round(fitZoom * 20) / 20));
+  const midX = (b.minX + b.maxX) / 2;
+  const midY = (b.minY + b.maxY) / 2;
+
+  viewOpts.zoom = nextZoom;
+  viewOpts.panX = -midX * PX_PER_MM * nextZoom;
+  viewOpts.panY = (targetCenterY - vh / 2) - midY * PX_PER_MM * nextZoom;
+  applyCanvasTransform();
+}
+
+function extractSnapVertices(geom) {
+  const pts = [];
+  const pushPt = (x, y) => {
+    if (Number.isFinite(x) && Number.isFinite(y)) pts.push({ x, y });
+  };
+  const scanCmds = (cmds) => {
+    if (!Array.isArray(cmds)) return;
+    cmds.forEach(c => {
+      if (!Array.isArray(c) || c.length < 3) return;
+      const t = c[0];
+      if (t === 'M' || t === 'L') pushPt(c[1], c[2]);
+      else if (t === 'C' && c.length >= 7) pushPt(c[5], c[6]);
+      else if (t === 'Q' && c.length >= 5) pushPt(c[3], c[4]);
+    });
+  };
+  (geom?.outlines || []).forEach(scanCmds);
+  (geom?.cuts || []).forEach(scanCmds);
+  (geom?.folds || []).forEach(f => {
+    if (Array.isArray(f) && typeof f[0] === 'number' && f.length >= 4) {
+      pushPt(f[0], f[1]);
+      pushPt(f[2], f[3]);
+    } else {
+      scanCmds(f);
+    }
+  });
+  return pts;
+}
+
+function clientToCanvasMM(clientX, clientY) {
+  const svg = document.getElementById('studio-svg');
+  if (!svg) return null;
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const vx = ((clientX - rect.left) / rect.width) * lastCanvasOrigin.totalW;
+  const vy = ((clientY - rect.top) / rect.height) * lastCanvasOrigin.totalH;
+  return { x: vx - lastCanvasOrigin.cx, y: vy - lastCanvasOrigin.cy };
+}
+
+function snapMeasurePoint(mmPt, bypassSnap = false, anchorPt = null, lockAxis = false) {
+  if (!mmPt) return null;
+  let pt = { x: round3(mmPt.x), y: round3(mmPt.y), snapped: false };
+  if (!bypassSnap && lastEvalGeom) {
+    const tolMM = Math.max(2, 10 / Math.max(0.3, viewOpts.zoom * PX_PER_MM));
+    let best = null;
+    let bestD = tolMM;
+    const verts = extractSnapVertices(lastEvalGeom);
+    for (let i = 0; i < verts.length; i++) {
+      const d = Math.hypot(verts[i].x - mmPt.x, verts[i].y - mmPt.y);
+      if (d < bestD) {
+        bestD = d;
+        best = verts[i];
+      }
+    }
+    if (best) pt = { x: round3(best.x), y: round3(best.y), snapped: true };
+  }
+  if (lockAxis && anchorPt) {
+    const dx = Math.abs(pt.x - anchorPt.x);
+    const dy = Math.abs(pt.y - anchorPt.y);
+    if (dx >= dy) pt.y = anchorPt.y;
+    else pt.x = anchorPt.x;
+  }
+  return pt;
+}
+
+function renderMeasureOverlay() {
+  const svg = document.getElementById('studio-svg');
+  const readout = document.getElementById('measure-readout');
+  if (!svg) return;
+  svg.querySelector('#measure-overlay-layer')?.remove();
+
+  if (!measureActive) {
+    if (readout) readout.hidden = true;
+    return;
+  }
+
+  const g = document.createElementNS(SVG_NS, 'g');
+  g.setAttribute('id', 'measure-overlay-layer');
+  g.style.pointerEvents = 'none';
+
+  const { cx, cy } = lastCanvasOrigin;
+  const dotR = Math.max(1.2, 3.6 / Math.max(0.35, viewOpts.zoom * PX_PER_MM));
+  const addDot = (p) => {
+    const c = document.createElementNS(SVG_NS, 'circle');
+    c.setAttribute('cx', String(round3(cx + p.x)));
+    c.setAttribute('cy', String(round3(cy + p.y)));
+    c.setAttribute('r', String(round3(dotR)));
+    c.setAttribute('class', 'measure-snap-dot');
+    g.appendChild(c);
+  };
+
+  const endPt = measurePtB || measureHoverPt;
+  if (measurePtA) addDot(measurePtA);
+  if (endPt) {
+    if (measurePtA) {
+      const ln = document.createElementNS(SVG_NS, 'line');
+      ln.setAttribute('x1', String(round3(cx + measurePtA.x)));
+      ln.setAttribute('y1', String(round3(cy + measurePtA.y)));
+      ln.setAttribute('x2', String(round3(cx + endPt.x)));
+      ln.setAttribute('y2', String(round3(cy + endPt.y)));
+      ln.setAttribute('class', 'measure-line');
+      g.appendChild(ln);
+    }
+    if (endPt.snapped || measurePtB) addDot(endPt);
+  }
+  svg.appendChild(g);
+
+  if (readout) {
+    if (measurePtA && endPt) {
+      const dx = endPt.x - measurePtA.x;
+      const dy = endPt.y - measurePtA.y;
+      const dist = Math.hypot(dx, dy);
+      const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+      readout.textContent = `${dist.toFixed(2)} mm · ΔX ${Math.abs(dx).toFixed(2)} · ΔY ${Math.abs(dy).toFixed(2)} · ${ang.toFixed(1)}°`;
+      readout.hidden = false;
+    } else {
+      readout.textContent = t('st.measure.hint');
+      readout.hidden = false;
+    }
+  }
+}
+
+function setMeasureToolActive(active) {
+  measureActive = Boolean(active) && !mqMobileStudio.matches;
+  const btn = document.getElementById('btn-measure-tool');
+  const vp = document.getElementById('studio-viewport');
+  if (btn) btn.setAttribute('aria-pressed', String(measureActive));
+  if (vp) vp.classList.toggle('is-measuring', measureActive);
+  if (!measureActive) {
+    measurePtA = null;
+    measurePtB = null;
+    measureHoverPt = null;
+  }
+  renderMeasureOverlay();
+}
 
 function nextUid(prefix = 'u') {
   return `${prefix}-${uidCounter++}`;
@@ -178,15 +590,27 @@ function pushHistory() {
 }
 
 function syncHistoryButtons() {
+  const undoDisabled = String(undoStack.length === 0);
+  const redoDisabled = String(redoStack.length === 0);
   const btnUndo = document.getElementById('btn-undo');
   const btnRedo = document.getElementById('btn-redo');
-  if (btnUndo) btnUndo.setAttribute('aria-disabled', String(undoStack.length === 0));
-  if (btnRedo) btnRedo.setAttribute('aria-disabled', String(redoStack.length === 0));
+  const btnMobUndo = document.getElementById('btn-mob-undo');
+  const btnMobRedo = document.getElementById('btn-mob-redo');
+  if (btnUndo) btnUndo.setAttribute('aria-disabled', undoDisabled);
+  if (btnRedo) btnRedo.setAttribute('aria-disabled', redoDisabled);
+  if (btnMobUndo) btnMobUndo.setAttribute('aria-disabled', undoDisabled);
+  if (btnMobRedo) btnMobRedo.setAttribute('aria-disabled', redoDisabled);
 }
 
 function showToast(msg) {
   const el = document.getElementById('studio-toast');
-  if (el) el.textContent = msg;
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('is-visible');
+  if (toastHideTimer) clearTimeout(toastHideTimer);
+  toastHideTimer = setTimeout(() => {
+    el.classList.remove('is-visible');
+  }, 2600);
 }
 
 function syncLiveDefaultsFromBlueprint() {
@@ -272,7 +696,7 @@ function syncThemeToggleUI() {
     iconSvg.innerHTML = isDark ? STUDIO_ICONS.sun : STUDIO_ICONS.eclipse;
   }
   if (btn) {
-    const nextLabel = isDark ? 'Ganti ke Tema Terang (Light)' : 'Ganti ke Tema Gelap (Dark)';
+    const nextLabel = isDark ? t('st.act.themeLight') : t('st.act.themeDark');
     btn.setAttribute('aria-label', nextLabel);
     btn.setAttribute('title', nextLabel);
   }
@@ -288,7 +712,7 @@ function initThemeSwitcher() {
     } catch {}
     syncThemeToggleUI();
     refreshOutputsOnly();
-    showToast(nextTheme === 'dark' ? 'Tema Gelap (Dark) aktif' : 'Tema Terang (Light) aktif');
+    showToast(nextTheme === 'dark' ? t('st.toast.themeDark') : t('st.toast.themeLight'));
   });
 }
 
@@ -339,6 +763,7 @@ function initCenterTabs() {
 
   function activateTab(targetTab, focusIt = false) {
     if (!targetTab) return;
+    activeCenterTabId = targetTab.id;
     for (const tab of tabs) {
       const isSelected = tab === targetTab;
       tab.setAttribute('aria-selected', String(isSelected));
@@ -347,6 +772,16 @@ function initCenterTabs() {
       if (panel) {
         panel.hidden = isSelected ? false : 'until-found';
       }
+    }
+    if (targetTab.id === 'view-tab-stress' && stressTabDirty) {
+      const report = lastValidationReport || validateBlueprintGeometry(blueprint);
+      lastValidationReport = report;
+      renderStressMatrix(report);
+      stressTabDirty = false;
+    } else if (targetTab.id === 'view-tab-code' && codeTabDirty) {
+      const codeEl = document.getElementById('code-preview-el');
+      if (codeEl) codeEl.textContent = generateStudioDescriptorCode(blueprint);
+      codeTabDirty = false;
     }
     if (focusIt) targetTab.focus();
     if (typeof targetTab.scrollIntoView === 'function') {
@@ -446,69 +881,6 @@ function shiftCmdsToD(cmds, dx, dy) {
     .join(' ');
 }
 
-function computePolygonSampleOffset(svgRoot, pathD, bleedDist) {
-  if (!bleedDist || bleedDist <= 0 || !pathD) return '';
-  const tempPath = document.createElementNS(SVG_NS, 'path');
-  tempPath.setAttribute('d', pathD);
-  svgRoot.appendChild(tempPath);
-  const totalLen = tempPath.getTotalLength();
-  if (!Number.isFinite(totalLen) || totalLen <= 1) {
-    tempPath.remove();
-    return '';
-  }
-
-  const samples = Math.min(240, Math.max(64, Math.ceil(totalLen / 4)));
-  const pts = [];
-  for (let i = 0; i < samples; i++) {
-    const p = tempPath.getPointAtLength((i / samples) * totalLen);
-    pts.push([p.x, p.y]);
-  }
-  tempPath.remove();
-
-  let area2 = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const [x1, y1] = pts[i];
-    const [x2, y2] = pts[(i + 1) % pts.length];
-    area2 += x1 * y2 - x2 * y1;
-  }
-  const sign = area2 >= 0 ? 1 : -1;
-
-  const outPts = [];
-  const n = pts.length;
-  for (let i = 0; i < n; i++) {
-    const pPrev = pts[(i - 1 + n) % n];
-    const pCur = pts[i];
-    const pNext = pts[(i + 1) % n];
-
-    const dx1 = pCur[0] - pPrev[0];
-    const dy1 = pCur[1] - pPrev[1];
-    const l1 = Math.hypot(dx1, dy1) || 1;
-    const nx1 = sign * (dy1 / l1);
-    const ny1 = sign * (-dx1 / l1);
-
-    const dx2 = pNext[0] - pCur[0];
-    const dy2 = pNext[1] - pCur[1];
-    const l2 = Math.hypot(dx2, dy2) || 1;
-    const nx2 = sign * (dy2 / l2);
-    const ny2 = sign * (-dx2 / l2);
-
-    let bx = nx1 + nx2;
-    let by = ny1 + ny2;
-    const bLen = Math.hypot(bx, by);
-    if (bLen < 1e-4) {
-      outPts.push([round3(pCur[0] + nx1 * bleedDist), round3(pCur[1] + ny1 * bleedDist)]);
-    } else {
-      bx /= bLen;
-      by /= bLen;
-      const dot = Math.max(0.45, bx * nx1 + by * ny1);
-      const miter = Math.min(bleedDist * 1.8, bleedDist / dot);
-      outPts.push([round3(pCur[0] + bx * miter), round3(pCur[1] + by * miter)]);
-    }
-  }
-
-  return outPts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${pt[0]} ${pt[1]}`).join(' ') + ' Z';
-}
-
 function applyCanvasTransform() {
   const svg = document.getElementById('studio-svg');
   if (svg) {
@@ -545,6 +917,7 @@ function renderMainCanvas(geom) {
   const totalH = Math.max(80, geom.h + pad * 2);
   const cx = totalW / 2;
   const cy = totalH / 2;
+  lastCanvasOrigin = { cx, cy, totalW, totalH };
 
   svg.setAttribute('viewBox', `0 0 ${round3(totalW)} ${round3(totalH)}`);
   svg.setAttribute('width', String(Math.round(totalW * PX_PER_MM)));
@@ -588,18 +961,31 @@ function renderMainCanvas(geom) {
       const vx = vb.length === 4 && Number.isFinite(vb[0]) ? vb[0] : 0;
       const vy = vb.length === 4 && Number.isFinite(vb[1]) ? vb[1] : 0;
 
+      const scaleFactor = refOverlayCalib.scaleMode === 'pt'
+        ? (25.4 / 72)
+        : (refOverlayCalib.scaleMode === 'custom' ? Math.max(0.01, Number(refOverlayCalib.customScale) || 1) : 1);
+      const ox = Number(refOverlayCalib.offsetX) || 0;
+      const oy = Number(refOverlayCalib.offsetY) || 0;
+      const rot = Number(refOverlayCalib.rotate) || 0;
+      const fx = refOverlayCalib.flipX ? -1 : 1;
+
+      const wrapG = document.createElementNS(SVG_NS, 'g');
+      wrapG.setAttribute('transform', `translate(${round3(cx + ox)} ${round3(cy + oy)}) rotate(${rot}) scale(${round3(scaleFactor * fx)} ${round3(scaleFactor)})`);
+      wrapG.setAttribute('opacity', String(refOverlayCalib.opacity ?? refOverlayOpacity));
+      wrapG.style.pointerEvents = 'none';
+
       const nested = document.createElementNS(SVG_NS, 'svg');
-      nested.setAttribute('x', String(round3(cx - rw / 2)));
-      nested.setAttribute('y', String(round3(cy - rh / 2)));
+      nested.setAttribute('x', String(round3(-rw / 2)));
+      nested.setAttribute('y', String(round3(-rh / 2)));
       nested.setAttribute('width', String(round3(rw)));
       nested.setAttribute('height', String(round3(rh)));
       nested.setAttribute('viewBox', `${vx} ${vy} ${rw} ${rh}`);
-      nested.setAttribute('opacity', String(refOverlayOpacity));
       nested.style.pointerEvents = 'none';
       Array.from(srcSvg.childNodes).forEach(ch => {
         nested.appendChild(document.importNode(ch, true));
       });
-      gRoot.appendChild(nested);
+      wrapG.appendChild(nested);
+      gRoot.appendChild(wrapG);
     }
   }
 
@@ -613,13 +999,15 @@ function renderMainCanvas(geom) {
       r.setAttribute('class', 'st-bleed');
       gRoot.appendChild(r);
     } else {
-      const bleedD = computePolygonSampleOffset(svg, outlinePaths[0], bleed);
-      if (bleedD) {
-        const bp = document.createElementNS(SVG_NS, 'path');
-        bp.setAttribute('d', bleedD);
-        bp.setAttribute('class', 'st-bleed');
-        gRoot.appendChild(bp);
-      }
+      outlinePaths.forEach(d => {
+        const bleedD = getOffsetPath(d, bleed);
+        if (bleedD) {
+          const bp = document.createElementNS(SVG_NS, 'path');
+          bp.setAttribute('d', bleedD);
+          bp.setAttribute('class', 'st-bleed');
+          gRoot.appendChild(bp);
+        }
+      });
     }
   }
 
@@ -714,7 +1102,7 @@ function renderMainCanvas(geom) {
       hit.setAttribute('points', pts);
       hit.setAttribute('class', 'panel-hit-poly');
       const title = document.createElementNS(SVG_NS, 'title');
-      title.textContent = `Pilih Panel ${ph.name}`;
+      title.textContent = t('st.edge.selectPanel', { name: ph.name });
       hit.appendChild(title);
 
       let downX = 0;
@@ -738,7 +1126,7 @@ function renderMainCanvas(geom) {
         renderLeftDrawer();
         renderRightInspector();
         refreshOutputsOnly();
-        showToast(`Panel: ${ph.name}`);
+        showToast(t('st.toast.panel', { name: ph.name }));
       });
       gRoot.appendChild(hit);
     });
@@ -773,7 +1161,7 @@ function renderMainCanvas(geom) {
       hit.setAttribute('y2', String(y2));
       hit.setAttribute('class', 'edge-hit-line');
       const title = document.createElementNS(SVG_NS, 'title');
-      title.textContent = `Edit ${eh.panelName} — Sisi ${getSideLabel(eh.edgeKey)}`;
+      title.textContent = t('st.edge.editEdge', { panel: eh.panelName, side: getSideLabel(eh.edgeKey) });
       hit.appendChild(title);
       hit.addEventListener('click', () => {
         selectedTarget = {
@@ -789,7 +1177,7 @@ function renderMainCanvas(geom) {
         renderLeftDrawer();
         renderRightInspector();
         refreshOutputsOnly();
-        showToast(`${eh.panelName} — Sisi ${getSideLabel(eh.edgeKey)}`);
+        showToast(t('st.toast.edge', { panel: eh.panelName, side: getSideLabel(eh.edgeKey) }));
       });
       gRoot.appendChild(hit);
     });
@@ -842,7 +1230,46 @@ function renderMainCanvas(geom) {
     });
   }
 
+  if (geom.hitMap && Array.isArray(geom.hitMap.cutouts)) {
+    geom.hitMap.cutouts.forEach(hc => {
+      const d = shiftCmdsToD(hc.cmds, cx, cy);
+      if (!d) return;
+      const isSel = selectedTarget.kind === 'cutout' && selectedTarget.cutoutId === hc.id;
+      if (isSel) {
+        const hi = document.createElementNS(SVG_NS, 'path');
+        hi.setAttribute('d', d);
+        hi.setAttribute('class', 'cutout-selected-highlight');
+        gRoot.appendChild(hi);
+      }
+      const hit = document.createElementNS(SVG_NS, 'path');
+      hit.setAttribute('d', d);
+      hit.setAttribute('class', 'cutout-hit-path');
+      const title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = t('st.edge.editCutout', { name: hc.name || hc.id });
+      hit.appendChild(title);
+      hit.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectedTarget = {
+          kind: 'cutout',
+          panelId: hc.panelId || null,
+          edgeKey: null,
+          cutoutId: hc.id,
+          seamId: null,
+          seamLabel: ''
+        };
+        setLeftSection('folds', false);
+        openRightInspectorIfCollapsed();
+        renderLeftDrawer();
+        renderRightInspector();
+        refreshOutputsOnly();
+        showToast(t('st.toast.cutout', { name: hc.name || hc.id }));
+      });
+      gRoot.appendChild(hit);
+    });
+  }
+
   applyCanvasTransform();
+  renderMeasureOverlay();
 
   const metricsEl = document.getElementById('sheet-metrics');
   if (metricsEl) {
@@ -948,8 +1375,8 @@ function renderStressMatrix(validationReport) {
     lblInp.style.fontWeight = '600';
     lblInp.style.fontSize = '11.5px';
     lblInp.style.padding = '3px 5px';
-    lblInp.setAttribute('aria-label', `Nama uji ukuran ${idx + 1}`);
-    lblInp.value = item.label || `Uji #${idx + 1}`;
+    lblInp.setAttribute('aria-label', t('st.stress.cardNameAria', { idx: idx + 1 }));
+    lblInp.value = item.label || t('st.stress.defaultLabel', { idx: idx + 1 });
     lblInp.addEventListener('input', () => {
       const list = ensureEditableStressCases();
       if (list[idx]) list[idx].label = lblInp.value;
@@ -960,8 +1387,8 @@ function renderStressMatrix(validationReport) {
     applyBtn.className = 'st-icon-btn st-icon-btn--outlined';
     applyBtn.style.minBlockSize = '24px';
     applyBtn.style.padding = '0 6px';
-    applyBtn.title = 'Terapkan ukuran ini ke Kanvas Utama';
-    applyBtn.textContent = 'Pakai';
+    applyBtn.title = t('st.stress.applyTitle');
+    applyBtn.textContent = t('st.stress.applyBtn');
     applyBtn.addEventListener('click', () => {
       const curVals = (Array.isArray(blueprint.stressCases) && blueprint.stressCases[idx]?.values) || item.values;
       if (!curVals) return;
@@ -972,7 +1399,7 @@ function renderStressMatrix(validationReport) {
       });
       renderFloatingDimensionsPill();
       refreshOutputsOnly();
-      showToast(`Ukuran "${item.label || `Uji #${idx + 1}`}" diterapkan ke Kanvas`);
+      showToast(t('st.toast.stressApplied', { name: item.label || t('st.stress.defaultLabel', { idx: idx + 1 }) }));
     });
 
     head.appendChild(lblInp);
@@ -986,8 +1413,8 @@ function renderStressMatrix(validationReport) {
       delBtn.style.minInlineSize = '24px';
       delBtn.style.minBlockSize = '24px';
       delBtn.style.padding = '0';
-      delBtn.title = 'Hapus kartu uji ini';
-      delBtn.setAttribute('aria-label', `Hapus ${item.label}`);
+      delBtn.title = t('st.stress.delTitle');
+      delBtn.setAttribute('aria-label', t('st.stress.delAria', { name: item.label }));
       delBtn.innerHTML = STUDIO_ICONS.trash;
       delBtn.addEventListener('click', () => {
         pushHistory();
@@ -1013,11 +1440,12 @@ function renderStressMatrix(validationReport) {
       wrap.innerHTML = `<span>${escHtml(k)}</span>`;
       const inp = document.createElement('input');
       inp.type = 'number';
+      inp.inputMode = 'decimal';
       inp.className = 'stress-dim-inp';
       inp.min = String(pMin);
       inp.max = String(pMax);
       inp.step = String(pStep);
-      inp.setAttribute('aria-label', `${k} untuk ${item.label}`);
+      inp.setAttribute('aria-label', t('st.stress.paramAria', { param: k, name: item.label }));
       inp.value = String(item.values?.[k] ?? pDef.def ?? 0);
       inp.addEventListener('input', () => {
         const parsed = Number(inp.value);
@@ -1072,17 +1500,17 @@ function renderStressMatrix(validationReport) {
 
       const openTxt = nextItem.geom ? `${Math.round(nextItem.geom.w)}×${Math.round(nextItem.geom.h)} mm` : '-';
       const geomHtml = nextItem.ok
-        ? `<span class="c-sec-title" style="color:var(--st-ok);">GEOMETRI VALID · ${escHtml(openTxt)}</span>`
+        ? `<span class="c-sec-title" style="color:var(--st-ok);">${escHtml(t('st.stress.geomValid', { size: openTxt }))}</span>`
         : `<span class="c-sec-title" style="color:var(--st-danger);">${escHtml(nextItem.issues.join('; '))}</span>`;
 
       let guardHtml = '';
       if ((blueprint.constraints?.length || 0) > 0) {
         if (nextItem.constraintErrors?.length > 0) {
-          guardHtml = `<span class="c-sec-title" style="color:var(--st-danger);">GUARDRAIL DITOLAK: ${escHtml(nextItem.constraintErrors.join(' · '))}</span>`;
+          guardHtml = `<span class="c-sec-title" style="color:var(--st-danger);">${escHtml(t('st.stress.guardFail', { msg: nextItem.constraintErrors.join(' · ') }))}</span>`;
         } else if (nextItem.constraintWarnings?.length > 0) {
-          guardHtml = `<span class="c-sec-title" style="color:var(--st-warn);">PERINGATAN: ${escHtml(nextItem.constraintWarnings.join(' · '))}</span>`;
+          guardHtml = `<span class="c-sec-title" style="color:var(--st-warn);">${escHtml(t('st.stress.guardWarn', { msg: nextItem.constraintWarnings.join(' · ') }))}</span>`;
         } else {
-          guardHtml = `<span class="c-sec-title" style="color:var(--st-ok);">GUARDRAIL LOLOS</span>`;
+          guardHtml = `<span class="c-sec-title" style="color:var(--st-ok);">${escHtml(t('st.stress.guardPass'))}</span>`;
         }
       }
 
@@ -1141,7 +1569,7 @@ function renderFxPopoverContent() {
 
   if (titleEl) titleEl.textContent = label;
   const isTiers = norm.mode === 'tiers';
-  if (toggleBtn) toggleBtn.textContent = isTiers ? 'Mode Rumus' : 'Mode Tabel';
+  if (toggleBtn) toggleBtn.textContent = isTiers ? t('st.fx.toFormula') : t('st.fx.toTable');
   if (formulaView) formulaView.hidden = isTiers;
   if (tiersView) tiersView.hidden = !isTiers;
 
@@ -1177,7 +1605,7 @@ function renderFxPopoverContent() {
 
     if (funcsEl) {
       funcsEl.innerHTML = '';
-      ['min(a,b)', 'max(a,b)', 'atand(x)', 'tand(x)', 'sqrt(x)', 'PI'].forEach(fn => {
+      ['min(a,b)', 'max(a,b)', 'ifge(a,b,t,f)', 'ifle(a,b,t,f)', 'ifgt(a,b,t,f)', 'iflt(a,b,t,f)', 'atand(x)', 'tand(x)', 'sqrt(x)', 'PI'].forEach(fn => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'pop-chip';
@@ -1186,7 +1614,10 @@ function renderFxPopoverContent() {
           pushHistory();
           const curRule = normalizeRule(getRule(), 0);
           const curTxt = curRule.mode === 'fixed' ? String(curRule.value) : curRule.expr;
-          const insert = fn.replace('a,b', `${curTxt || '0'}, `).replace('(x)', `(${curTxt || '0'})`);
+          const insert = fn
+            .replace('a,b,t,f', `L, 100, ${curTxt || '15'}, 10`)
+            .replace('a,b', `${curTxt || '0'}, `)
+            .replace('(x)', `(${curTxt || '0'})`);
           const nextRule = {
             mode: 'formula',
             expr: insert,
@@ -1237,7 +1668,7 @@ function renderFxPopoverContent() {
     selRow.style.alignItems = 'center';
     selRow.style.gap = '6px';
     const selId = nextUid('fx-tier-p');
-    selRow.innerHTML = `<label for="${selId}" class="c-sec-title">Patokan:</label>`;
+    selRow.innerHTML = `<label for="${selId}" class="c-sec-title">${escHtml(t('st.fx.refParam'))}</label>`;
     const sel = document.createElement('select');
     sel.id = selId;
     sel.className = 'c-select';
@@ -1268,7 +1699,7 @@ function renderFxPopoverContent() {
         <input type="number" class="c-input" value="${escHtml(tier.max)}">
         <span>&rarr;</span>
         <input type="text" class="c-input" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escHtml(tier.expr)}">
-        <button type="button" class="st-icon-btn" title="Hapus baris">${STUDIO_ICONS.trash}</button>
+        <button type="button" class="st-icon-btn" title="${escHtml(t('st.fx.delRowTitle'))}">${STUDIO_ICONS.trash}</button>
       `;
       const [mInp, vInp] = row.querySelectorAll('input');
       mInp.addEventListener('input', () => {
@@ -1300,7 +1731,7 @@ function renderFxPopoverContent() {
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
     addBtn.className = 'st-icon-btn st-icon-btn--outlined';
-    addBtn.textContent = '+ Tambah Baris Ukuran';
+    addBtn.textContent = t('st.fx.addRow');
     addBtn.addEventListener('click', () => {
       pushHistory();
       const lastM = norm.tiers.length ? norm.tiers[norm.tiers.length - 1].max + 50 : 100;
@@ -1314,7 +1745,7 @@ function renderFxPopoverContent() {
     const elseRow = document.createElement('div');
     const elseId = nextUid('fx-else');
     elseRow.innerHTML = `
-      <label for="${elseId}" class="c-sec-title">Ukuran Lebih Besar &rarr;</label>
+      <label for="${elseId}" class="c-sec-title">${escHtml(t('st.fx.elseLbl'))}</label>
       <input type="text" id="${elseId}" class="c-input" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escHtml(norm.elseExpr)}">
     `;
     elseRow.querySelector('input').addEventListener('input', (e) => {
@@ -1402,8 +1833,8 @@ function createSmartRuleRow({
   const fxBtn = document.createElement('button');
   fxBtn.type = 'button';
   fxBtn.className = 'fx-btn';
-  fxBtn.setAttribute('aria-label', `Asisten rumus untuk ${label}`);
-  fxBtn.title = `Buka asisten rumus, variabel & batas Min/Maks (${label})`;
+  fxBtn.setAttribute('aria-label', t('st.fx.btnAria', { label }));
+  fxBtn.title = t('st.fx.btnTitle', { label });
   fxBtn.innerHTML = STUDIO_ICONS.fx;
 
   const refreshBadge = () => {
@@ -1472,7 +1903,7 @@ function createSmartRuleRow({
     if (!vRes.ok) {
       ctrl.classList.add('is-invalid');
       inp.setAttribute('aria-invalid', 'true');
-      showToast(`Rumus "${label}": ${vRes.error}`);
+      showToast(t('st.toast.formulaErr', { label, err: vRes.error }));
     } else {
       ctrl.classList.remove('is-invalid');
       inp.removeAttribute('aria-invalid');
@@ -1519,6 +1950,127 @@ function createSmartRuleRow({
   ctrl.appendChild(inp);
   ctrl.appendChild(badge);
   ctrl.appendChild(fxBtn);
+  row.appendChild(lblEl);
+  row.appendChild(ctrl);
+  return row;
+}
+
+function getEdgeLiveLen(panelId, edgeKey) {
+  const geom = lastEvalGeom || evaluateBlueprint(blueprint, liveValues, { includeHitMap: true });
+  const hit = geom?.hitMap?.edges?.find(e => e.panelId === panelId && e.edgeKey === edgeKey);
+  if (!hit) return 100;
+  if (Number.isFinite(hit.edgeLen) && hit.edgeLen > 0) return hit.edgeLen;
+  return Math.max(1, round3(Math.hypot((hit.x2 || 0) - (hit.x1 || 0), (hit.y2 || 0) - (hit.y1 || 0))));
+}
+
+function getPanelLiveDims(panelId) {
+  const geom = lastEvalGeom || evaluateBlueprint(blueprint, liveValues, { includeHitMap: true });
+  const hit = geom?.hitMap?.panels?.find(p => p.id === panelId);
+  if (!hit) return { panelW: liveValues.L || 120, panelH: liveValues.H || 100 };
+  return {
+    panelW: Math.max(1, round3((hit.xR || 0) - (hit.xL || 0))),
+    panelH: Math.max(1, round3((hit.yB || 0) - (hit.yT || 0)))
+  };
+}
+
+function cloneEdgeWithoutCases(edgeObj) {
+  const copy = cloneDeep(edgeObj && typeof edgeObj === 'object' ? edgeObj : { type: 'none' });
+  delete copy.cases;
+  return copy;
+}
+
+function createConditionRow({
+  label,
+  getCond,
+  setCond,
+  getScope,
+  extraVars = [],
+  placeholder = 'mis. edgeLen >= 100',
+  onAfterChange = null
+}) {
+  const row = document.createElement('div');
+  row.className = 'cond-row';
+
+  const inpId = nextUid('cnd');
+  const lblEl = document.createElement('label');
+  lblEl.className = 'smart-lbl';
+  lblEl.htmlFor = inpId;
+  lblEl.title = label;
+  lblEl.textContent = label;
+
+  const ctrl = document.createElement('div');
+  ctrl.className = 'smart-ctrl';
+
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.id = inpId;
+  inp.name = inpId;
+  inp.className = 'smart-inp';
+  inp.placeholder = placeholder;
+  inp.setAttribute('autocorrect', 'off');
+  inp.setAttribute('autocapitalize', 'none');
+  inp.setAttribute('spellcheck', 'false');
+  inp.value = String(getCond() ?? '');
+
+  const badge = document.createElement('span');
+  badge.className = 'cond-badge';
+  badge.dataset.role = 'live-eval';
+
+  const allowedVars = [...getAvailableVarNames(extraVars), 'parentEdgeLen', 'baseLen', 'seamLen', 'panelW', 'panelH'];
+
+  const refreshBadge = () => {
+    const raw = inp.value.trim();
+    if (!raw) {
+      badge.textContent = 'ALL';
+      badge.className = 'cond-badge';
+      ctrl.classList.remove('is-invalid');
+      inp.removeAttribute('aria-invalid');
+      return;
+    }
+    const vRes = validateCondition(raw, allowedVars);
+    if (!vRes.ok) {
+      badge.textContent = 'ERR';
+      badge.className = 'cond-badge is-err';
+      ctrl.classList.add('is-invalid');
+      inp.setAttribute('aria-invalid', 'true');
+      return;
+    }
+    ctrl.classList.remove('is-invalid');
+    inp.removeAttribute('aria-invalid');
+    const ok = evalCondition(raw, getScope ? getScope() : buildEvaluationScope(blueprint, liveValues));
+    badge.textContent = ok ? 'TRUE' : 'FALSE';
+    badge.className = `cond-badge ${ok ? 'is-true' : 'is-false'}`;
+  };
+  badge._refreshLive = refreshBadge;
+  refreshBadge();
+
+  inp.addEventListener('focus', () => {
+    pushHistory();
+  }, { once: true });
+
+  inp.addEventListener('input', () => {
+    const raw = inp.value.trim();
+    const vRes = raw ? validateCondition(raw, allowedVars) : { ok: true };
+    if (vRes.ok) {
+      setCond(raw);
+      refreshBadge();
+      refreshOutputsOnly();
+      if (onAfterChange) onAfterChange(false);
+    } else {
+      refreshBadge();
+    }
+  });
+
+  inp.addEventListener('blur', () => {
+    const raw = inp.value.trim();
+    const vRes = raw ? validateCondition(raw, allowedVars) : { ok: true };
+    if (!vRes.ok) {
+      showToast(t('st.toast.condErr', { label, err: vRes.error }));
+    }
+  });
+
+  ctrl.appendChild(inp);
+  ctrl.appendChild(badge);
   row.appendChild(lblEl);
   row.appendChild(ctrl);
   return row;
@@ -1577,6 +2129,8 @@ function createChildPanelObject(edgeLabel, shape = 'rect') {
     baseObj.angleRightRule = { mode: 'fixed', value: -12 };
   } else if (shape === 'triangle') {
     baseObj.apexOffsetRule = { mode: 'fixed', value: 0 };
+  } else if (shape === 'hexagon' || shape === 'octagon') {
+    baseObj.propMode = 'regular';
   }
   return baseObj;
 }
@@ -1601,6 +2155,9 @@ function createStripPanelObject(idxNum, shape = 'rect') {
     obj.angleRightRule = { mode: 'fixed', value: -12 };
   } else if (shape === 'triangle') {
     obj.apexOffsetRule = { mode: 'fixed', value: 0 };
+  } else if (shape === 'hexagon' || shape === 'octagon') {
+    obj.chamferRule = { mode: 'formula', expr: shape === 'hexagon' ? '0.25 * H' : '0.2 * min(L, H)', minExpr: '2', maxExpr: '' };
+    if (shape === 'hexagon') obj.apexOffsetRule = { mode: 'fixed', value: 0 };
   }
   return obj;
 }
@@ -1627,7 +2184,7 @@ function attachChildPanelToEntry(entry, edgeKey, edgeLabel, shape) {
   document.getElementById('add-panel-popover')?.hidePopover?.();
   openRightInspectorIfCollapsed();
   renderAllPanels();
-  showToast(`Panel "${child.name}" ditambahkan ke ${entry.name} · ${edgeLabel}`);
+  showToast(t('st.toast.panelAddedChild', { child: child.name, parent: entry.name, edge: getSideLabel(edgeKey) || edgeLabel }));
 }
 
 function openAddPanelPopover(anchorEl) {
@@ -1641,7 +2198,7 @@ function openAddPanelPopover(anchorEl) {
   if (!targetEntry && allEntries.length > 0) targetEntry = allEntries[0];
 
   if (titleEl) {
-    titleEl.textContent = targetEntry ? `Tambah dari ${targetEntry.name}` : 'Tambah Panel';
+    titleEl.textContent = targetEntry ? t('st.addPop.from', { name: targetEntry.name }) : t('st.addPop.title');
   }
 
   const renderPopBody = () => {
@@ -1652,20 +2209,24 @@ function openAddPanelPopover(anchorEl) {
     shapeWrap.style.display = 'flex';
     shapeWrap.style.flexDirection = 'column';
     shapeWrap.style.gap = '4px';
-    shapeWrap.innerHTML = `<span class="c-sec-title">Bentuk Awal Panel</span>`;
+    shapeWrap.innerHTML = `<span class="c-sec-title">${escHtml(t('st.addPop.shapeHead'))}</span>`;
     const shapeBar = document.createElement('div');
     shapeBar.className = 'dir-icon-bar';
-    shapeBar.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+    shapeBar.style.display = 'grid';
+    shapeBar.style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
     [
-      { key: 'rect', label: 'Persegi' },
-      { key: 'trapezoid', label: 'Trapesium' },
-      { key: 'triangle', label: 'Limas' }
-    ].forEach(sh => {
+      { key: 'rect', label: t('st.addPop.shapeRect'), icon: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9"/></svg>' },
+      { key: 'trapezoid', label: t('st.addPop.shapeTrap'), icon: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><polygon points="4.5,3.5 11.5,3.5 14,12.5 2,12.5"/></svg>' },
+      { key: 'triangle', label: t('st.addPop.shapeTri'), icon: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><polygon points="8,2.5 14,13 2,13"/></svg>' },
+      { key: 'hexagon', label: t('st.addPop.shapeHex'), icon: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><polygon points="5.2,2.5 10.8,2.5 14,8 10.8,13.5 5.2,13.5 2,8"/></svg>' },
+      { key: 'octagon', label: t('st.addPop.shapeOct'), icon: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><polygon points="5.5,2 10.5,2 14,5.5 14,10.5 10.5,14 5.5,14 2,10.5 2,5.5"/></svg>' }
+    ].forEach((sh, shIdx) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'dir-icon-btn';
+      if (shIdx === 4) b.style.gridColumn = '1 / -1';
       b.setAttribute('aria-pressed', String(newPanelInitShape === sh.key));
-      b.textContent = sh.label;
+      b.innerHTML = `${sh.icon}<span>${escHtml(sh.label)}</span>`;
       b.addEventListener('click', () => {
         newPanelInitShape = sh.key;
         renderPopBody();
@@ -1687,7 +2248,7 @@ function openAddPanelPopover(anchorEl) {
         primBtn.type = 'button';
         primBtn.className = 'st-icon-btn st-icon-btn--accent';
         primBtn.style.justifyContent = 'flex-start';
-        primBtn.textContent = `+ Tempel di Sisi ${selSpec.label} (Terpilih)`;
+        primBtn.textContent = t('st.addPop.attachSel', { edge: getSideLabel(selSpec.key) || selSpec.label });
         primBtn.addEventListener('click', () => {
           attachChildPanelToEntry(targetEntry, selSpec.key, selSpec.label, newPanelInitShape);
         });
@@ -1701,7 +2262,7 @@ function openAddPanelPopover(anchorEl) {
       stripBtn.type = 'button';
       stripBtn.className = 'st-icon-btn st-icon-btn--outlined';
       stripBtn.style.justifyContent = 'flex-start';
-      stripBtn.textContent = '+ Panel Strip Baru (Urutan Kanan)';
+      stripBtn.textContent = t('st.addPop.newStrip');
       stripBtn.addEventListener('click', () => {
         pushHistory();
         if (!Array.isArray(blueprint.panels)) blueprint.panels = [];
@@ -1717,7 +2278,7 @@ function openAddPanelPopover(anchorEl) {
         pop.hidePopover?.();
         openRightInspectorIfCollapsed();
         renderAllPanels();
-        showToast(`Panel "${newPanel.name}" ditambahkan ke strip`);
+        showToast(t('st.toast.panelAddedStrip', { name: newPanel.name }));
       });
       bodyEl.appendChild(stripBtn);
     }
@@ -1726,7 +2287,7 @@ function openAddPanelPopover(anchorEl) {
     if (targetEntry && targetEntry.freeEdgeSpecs.length > 0) {
       const lbl = document.createElement('span');
       lbl.className = 'c-sec-title';
-      lbl.textContent = `Tempel Panel Anak pada ${targetEntry.name}`;
+      lbl.textContent = t('st.addPop.attachChildHead', { name: targetEntry.name });
       bodyEl.appendChild(lbl);
 
       const container = targetEntry.role === 'base'
@@ -1740,11 +2301,12 @@ function openAddPanelPopover(anchorEl) {
         btn.type = 'button';
         btn.className = 'st-icon-btn st-icon-btn--outlined';
         btn.style.justifyContent = 'space-between';
+        const sLbl = getSideLabel(spec.key) || spec.label;
         if (isOccupied) {
           btn.setAttribute('aria-disabled', 'true');
-          btn.innerHTML = `<span>Sisi ${escHtml(spec.label)}</span><span class="tree-tag">Terisi: ${escHtml(existing.name || existing.id || '')}</span>`;
+          btn.innerHTML = `<span>${escHtml(t('st.addPop.edgeOccupied', { edge: sLbl }))}</span><span class="tree-tag">${escHtml(t('st.addPop.occupiedTag', { name: existing.name || existing.id || '' }))}</span>`;
         } else {
-          btn.innerHTML = `<span>+ Tempel di Sisi ${escHtml(spec.label)}</span><span class="tree-tag">Kosong</span>`;
+          btn.innerHTML = `<span>${escHtml(t('st.addPop.edgeEmpty', { edge: sLbl }))}</span><span class="tree-tag">${escHtml(t('st.addPop.emptyTag'))}</span>`;
           btn.addEventListener('click', () => {
             attachChildPanelToEntry(targetEntry, spec.key, spec.label, newPanelInitShape);
           });
@@ -1782,17 +2344,127 @@ function openAddPanelPopover(anchorEl) {
 // ---------- Left Rail & Collapsible Drawer ----------
 function syncWorkspaceCollapseClasses() {
   const ws = document.getElementById('st-workspace');
-  if (ws) {
-    ws.classList.toggle('is-left-collapsed', isLeftCollapsed);
-    ws.classList.toggle('is-right-collapsed', isRightCollapsed);
-  }
+  const leftDrawer = document.getElementById('st-left-drawer');
+  const rightInsp = document.getElementById('st-right-inspector');
+  const centerMain = document.querySelector('.st-center');
+  const scrim = document.getElementById('st-mobile-scrim');
   const reopenBtn = document.getElementById('btn-expand-right');
-  if (reopenBtn) {
-    reopenBtn.hidden = !isRightCollapsed;
+  const editPill = document.getElementById('btn-mobile-edit-sel');
+
+  if (mqMobileStudio.matches) {
+    const enteringSheet = prevMobileSheet === 'none' && mobileSheet !== 'none';
+    const leavingSheet = prevMobileSheet !== 'none' && mobileSheet === 'none';
+    if (enteringSheet) capturePreSheetView();
+    prevMobileSheet = mobileSheet;
+
+    if (ws) {
+      ws.classList.remove('is-left-collapsed', 'is-right-collapsed');
+      ws.classList.toggle('is-mobile-left-open', mobileSheet === 'left');
+      ws.classList.toggle('is-mobile-right-open', mobileSheet === 'right');
+    }
+    if (scrim) scrim.hidden = mobileSheet === 'none';
+    if (leftDrawer) {
+      leftDrawer.inert = mobileSheet !== 'left';
+      if (mobileSheet === 'left') {
+        leftDrawer.setAttribute('role', 'dialog');
+        leftDrawer.setAttribute('aria-modal', 'true');
+      } else {
+        leftDrawer.removeAttribute('role');
+        leftDrawer.removeAttribute('aria-modal');
+      }
+    }
+    if (rightInsp) {
+      rightInsp.inert = mobileSheet !== 'right';
+      if (mobileSheet === 'right') {
+        rightInsp.setAttribute('role', 'dialog');
+        rightInsp.setAttribute('aria-modal', 'true');
+      } else {
+        rightInsp.removeAttribute('role');
+        rightInsp.removeAttribute('aria-modal');
+      }
+    }
+    if (centerMain) centerMain.inert = mobileSheet !== 'none';
+    if (reopenBtn) reopenBtn.hidden = true;
+    if (editPill && mobileSheet === 'right') editPill.hidden = true;
+    document.querySelectorAll('#left-icon-rail .st-rail-btn').forEach(btn => {
+      const sec = btn.dataset.section;
+      const isAct = sec === 'inspector'
+        ? mobileSheet === 'right'
+        : (mobileSheet === 'left' && sec === activeRailSection);
+      btn.setAttribute('aria-pressed', String(isAct));
+    });
+    if (enteringSheet) {
+      requestAnimationFrame(() => focusCanvasOnSelectedTarget());
+    } else if (leavingSheet) {
+      restorePreSheetView();
+      updateMobileEditSelectionPill();
+    }
+  } else {
+    mobileSheet = 'none';
+    prevMobileSheet = 'none';
+    preSheetView = null;
+    if (ws) {
+      ws.classList.remove('is-mobile-left-open', 'is-mobile-right-open');
+      ws.classList.toggle('is-left-collapsed', isLeftCollapsed);
+      ws.classList.toggle('is-right-collapsed', isRightCollapsed);
+    }
+    if (scrim) scrim.hidden = true;
+    if (leftDrawer) {
+      leftDrawer.inert = isLeftCollapsed;
+      leftDrawer.removeAttribute('role');
+      leftDrawer.removeAttribute('aria-modal');
+    }
+    if (rightInsp) {
+      rightInsp.inert = isRightCollapsed;
+      rightInsp.removeAttribute('role');
+      rightInsp.removeAttribute('aria-modal');
+    }
+    if (centerMain) centerMain.inert = false;
+    if (reopenBtn) reopenBtn.hidden = true;
+    if (editPill) editPill.hidden = true;
+    document.querySelectorAll('#left-icon-rail .st-rail-btn').forEach(btn => {
+      const sec = btn.dataset.section;
+      const isAct = sec === 'inspector'
+        ? !isRightCollapsed
+        : (!isLeftCollapsed && sec === activeRailSection);
+      btn.setAttribute('aria-pressed', String(isAct));
+    });
   }
 }
 
 function setLeftSection(section, toggleCollapseIfSame = true) {
+  if (section === 'inspector') {
+    if (mqMobileStudio.matches) {
+      mobileSheet = (mobileSheet === 'right' && toggleCollapseIfSame) ? 'none' : 'right';
+      syncWorkspaceCollapseClasses();
+      if (mobileSheet === 'right') {
+        renderRightInspector();
+        animateStudioDrawerChange();
+      }
+      return;
+    }
+    isRightCollapsed = toggleCollapseIfSame ? !isRightCollapsed : false;
+    syncWorkspaceCollapseClasses();
+    if (!isRightCollapsed) {
+      renderRightInspector();
+      animateStudioDrawerChange();
+    }
+    return;
+  }
+
+  if (mqMobileStudio.matches) {
+    if (mobileSheet === 'left' && activeRailSection === section && toggleCollapseIfSame) {
+      mobileSheet = 'none';
+    } else {
+      activeRailSection = section;
+      mobileSheet = 'left';
+    }
+    syncWorkspaceCollapseClasses();
+    renderLeftDrawer();
+    if (mobileSheet === 'left') animateStudioDrawerChange();
+    return;
+  }
+
   if (activeRailSection === section && toggleCollapseIfSame) {
     isLeftCollapsed = !isLeftCollapsed;
   } else {
@@ -1800,17 +2472,46 @@ function setLeftSection(section, toggleCollapseIfSame = true) {
     isLeftCollapsed = false;
   }
 
-  document.querySelectorAll('#left-icon-rail .st-rail-btn').forEach(btn => {
-    const isAct = !isLeftCollapsed && btn.dataset.section === activeRailSection;
-    btn.setAttribute('aria-pressed', String(isAct));
-  });
-
   syncWorkspaceCollapseClasses();
   renderLeftDrawer();
   if (!isLeftCollapsed) animateStudioDrawerChange();
 }
 
-function openRightInspectorIfCollapsed() {
+function updateMobileEditSelectionPill() {
+  const pill = document.getElementById('btn-mobile-edit-sel');
+  const lbl = document.getElementById('mobile-edit-sel-label');
+  if (!pill || !lbl) return;
+  if (!mqMobileStudio.matches || mobileSheet !== 'none') {
+    pill.hidden = true;
+    return;
+  }
+  const allPanels = walkBlueprintPanels(blueprint);
+  const pName = allPanels.find(p => p.id === selectedTarget.panelId)?.name || '';
+  if (selectedTarget.kind === 'edge') {
+    const sLbl = getSideLabel(selectedTarget.edgeKey);
+    lbl.textContent = pName ? t('st.mobileEdit.edge', { panel: pName, side: sLbl }) : t('st.mobileEdit.edgeOnly', { side: sLbl });
+  } else if (selectedTarget.kind === 'seamFold') {
+    lbl.textContent = selectedTarget.seamLabel ? t('st.mobileEdit.seam', { label: selectedTarget.seamLabel }) : t('st.mobileEdit.seamDefault');
+  } else if (selectedTarget.kind === 'cutout') {
+    const cName = (blueprint.cutouts || []).find(c => c.id === selectedTarget.cutoutId)?.name || '';
+    lbl.textContent = cName ? t('st.mobileEdit.cutout', { name: cName }) : t('st.mobileEdit.cutoutDefault');
+  } else {
+    lbl.textContent = pName ? t('st.mobileEdit.panel', { name: pName }) : t('st.mobileEdit.panelDefault');
+  }
+  pill.hidden = false;
+}
+
+function openRightInspectorIfCollapsed(autoOpenOnMobile = false) {
+  if (mqMobileStudio.matches) {
+    if (autoOpenOnMobile) {
+      mobileSheet = 'right';
+      syncWorkspaceCollapseClasses();
+      requestAnimationFrame(() => focusCanvasOnSelectedTarget());
+      return;
+    }
+    updateMobileEditSelectionPill();
+    return;
+  }
   if (isRightCollapsed) {
     isRightCollapsed = false;
     syncWorkspaceCollapseClasses();
@@ -1827,11 +2528,11 @@ function renderLeftDrawer() {
   const scope = buildEvaluationScope(blueprint, liveValues);
 
   if (activeRailSection === 'structure') {
-    if (titleEl) titleEl.textContent = 'Panel & Sisi';
+    if (titleEl) titleEl.textContent = t('st.drawer.titleStructure');
     if (addBtn) {
       addBtn.hidden = false;
-      addBtn.setAttribute('aria-label', 'Tambah Panel Baru');
-      addBtn.title = 'Tambah Panel Baru dari Panel Terpilih';
+      addBtn.setAttribute('aria-label', t('st.struct.addPanelAria'));
+      addBtn.title = t('st.struct.addPanelTitle');
       addBtn.onclick = () => openAddPanelPopover(addBtn);
     }
 
@@ -1841,8 +2542,8 @@ function renderLeftDrawer() {
     topoRow.style.gridTemplateColumns = '1fr 1fr';
     topoRow.style.gap = '4px';
     [
-      { key: 'strip', label: 'Strip', icon: STUDIO_ICONS.strip },
-      { key: 'tray', label: 'Tray', icon: STUDIO_ICONS.tray }
+      { key: 'strip', label: t('st.struct.modeStrip'), icon: STUDIO_ICONS.strip },
+      { key: 'tray', label: t('st.struct.modeTray'), icon: STUDIO_ICONS.tray }
     ].forEach(opt => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1874,7 +2575,7 @@ function renderLeftDrawer() {
     if (blueprint.topology !== 'tray') {
       body.appendChild(
         createSmartRuleRow({
-          label: 'Tinggi Strip',
+          label: t('st.struct.stripHeight'),
           getRule: () => blueprint.stripHeightRule ?? 'H',
           setRule: r => { blueprint.stripHeightRule = r; },
           scope
@@ -1882,16 +2583,37 @@ function renderLeftDrawer() {
       );
     }
 
-    // Recursive Panel Tree Outliner
+    // Recursive Collapsible Panel Tree Outliner
     const allEntries = walkBlueprintPanels(blueprint);
     const allEdges = listAllEditableEdges();
 
+    if (!hasSeededExpandedPanel && allEntries.length > 0) {
+      const seedId = selectedTarget.panelId || allEntries[0].id;
+      expandedPanelIds.add(seedId);
+      hasSeededExpandedPanel = true;
+    }
+
     const renderTreeNode = (entry) => {
+      const isExpanded = expandedPanelIds.has(entry.id);
       const grp = document.createElement('div');
-      grp.className = 'tree-group';
+      grp.className = `tree-group ${isExpanded ? '' : 'is-collapsed'}`;
 
       const pRow = document.createElement('div');
-      pRow.className = 'tree-panel-row';
+      pRow.className = 'tree-panel-row tree-panel-row--collapsible';
+
+      const togBtn = document.createElement('button');
+      togBtn.type = 'button';
+      togBtn.className = 'tree-group-toggle';
+      togBtn.setAttribute('aria-expanded', String(isExpanded));
+      togBtn.setAttribute('aria-label', isExpanded ? t('st.common.collapse', { name: entry.name }) : t('st.common.expand', { name: entry.name }));
+      togBtn.innerHTML = `<span class="tree-chev" aria-hidden="true">&#9662;</span>`;
+      togBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (expandedPanelIds.has(entry.id)) expandedPanelIds.delete(entry.id);
+        else expandedPanelIds.add(entry.id);
+        renderLeftDrawer();
+      });
+      pRow.appendChild(togBtn);
 
       const pBtn = document.createElement('button');
       pBtn.type = 'button';
@@ -1900,25 +2622,47 @@ function renderLeftDrawer() {
 
       let tagTxt = '';
       const shapeKey = entry.node?.shape || 'rect';
+      const shapeLabel = (sk) => {
+        if (sk === 'trapezoid') return t('st.addPop.shapeTrap');
+        if (sk === 'triangle') return t('st.addPop.shapeTri');
+        if (sk === 'hexagon') return t('st.addPop.shapeHex');
+        if (sk === 'octagon') return t('st.addPop.shapeOct');
+        return t('st.addPop.shapeRect');
+      };
       if (entry.role === 'base') {
         tagTxt = shapeKey === 'polygon'
-          ? `${clamp(Math.round(Number(entry.node?.sides) || 6), 3, 12)} Sisi`
-          : (SHAPE_LABELS_ID[shapeKey] || 'Alas');
+          ? `${clamp(Math.round(Number(entry.node?.sides) || 6), 3, 12)} ${getLang() === 'id' ? 'Sisi' : 'Sides'}`
+          : (shapeKey === 'rect' ? (getLang() === 'id' ? 'Alas' : 'Base') : shapeLabel(shapeKey));
       } else if (entry.role === 'strip') {
         const wVal = round3(evalRule(entry.node?.wRule, scope, 80));
-        tagTxt = shapeKey !== 'rect' ? `${wVal} · ${SHAPE_LABELS_ID[shapeKey] || shapeKey}` : `${wVal}`;
+        tagTxt = shapeKey !== 'rect' ? `${wVal} · ${shapeLabel(shapeKey)}` : `${wVal}`;
       } else {
-        const dVal = round3(evalRule(entry.node?.depthRule ?? 'H', scope, scope.H || 50));
-        tagTxt = shapeKey !== 'rect' ? `${dVal} · ${SHAPE_LABELS_ID[shapeKey] || shapeKey}` : `${dVal}`;
+        const isRegPoly = (shapeKey === 'hexagon' || shapeKey === 'octagon') && entry.node?.propMode !== 'custom';
+        if (isRegPoly) {
+          const hit = lastEvalGeom?.hitMap?.panels?.find(p => p.id === entry.id);
+          let polyH = null;
+          if (hit && Array.isArray(hit.polygon) && hit.polygon.length >= 2) {
+            const p0 = hit.polygon[0];
+            const pLast = hit.polygon[hit.polygon.length - 1];
+            const edgeLen = Math.hypot(pLast[0] - p0[0], pLast[1] - p0[1]);
+            polyH = round3(edgeLen * (shapeKey === 'hexagon' ? Math.sqrt(3) : (1 + Math.SQRT2)));
+          }
+          tagTxt = polyH !== null ? `${polyH} · ${shapeLabel(shapeKey)}` : `${shapeLabel(shapeKey)} · AUTO`;
+        } else {
+          const dVal = round3(evalRule(entry.node?.depthRule ?? 'H', scope, scope.H || 50));
+          tagTxt = shapeKey !== 'rect' ? `${dVal} · ${shapeLabel(shapeKey)}` : `${dVal}`;
+        }
       }
 
       pBtn.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(entry.name)}</span><span class="tree-tag ${pSel ? 'tree-tag--active' : ''}">${escHtml(tagTxt)}</span>`;
       pBtn.addEventListener('click', () => {
+        expandedPanelIds.add(entry.id);
         selectedTarget = { kind: 'panel', panelId: entry.id, edgeKey: null, cutoutId: null, seamId: null, seamLabel: '' };
-        openRightInspectorIfCollapsed();
+        openRightInspectorIfCollapsed(true);
         renderLeftDrawer();
         renderRightInspector();
         refreshOutputsOnly();
+        focusCanvasOnSelectedTarget();
       });
       pRow.appendChild(pBtn);
 
@@ -1930,8 +2674,8 @@ function renderLeftDrawer() {
         delB.style.minInlineSize = '22px';
         delB.style.minBlockSize = '22px';
         delB.style.padding = '0';
-        delB.setAttribute('aria-label', `Hapus ${entry.name}`);
-        delB.title = `Hapus ${entry.name}`;
+        delB.setAttribute('aria-label', t('st.common.delNamed', { name: entry.name }));
+        delB.title = t('st.common.delNamed', { name: entry.name });
         delB.innerHTML = STUDIO_ICONS.trash;
         delB.addEventListener('click', () => {
           pushHistory();
@@ -1949,6 +2693,8 @@ function renderLeftDrawer() {
 
       grp.appendChild(pRow);
 
+      const edgesBody = document.createElement('div');
+      edgesBody.className = 'tree-group-body';
       const panelEdges = allEdges.filter(e => e.panelId === entry.id);
       panelEdges.forEach(item => {
         const eBtn = document.createElement('button');
@@ -1956,20 +2702,27 @@ function renderLeftDrawer() {
         const isSel = selectedTarget.kind === 'edge' && selectedTarget.panelId === item.panelId && selectedTarget.edgeKey === item.edgeKey;
         eBtn.className = `tree-edge-btn ${isSel ? 'is-selected' : ''}`;
         const tKey = item.edgeObj?.type || 'none';
-        const sideLabel = item.edgeLabel || getSideLabel(item.edgeKey);
+        const hasCases = Array.isArray(item.edgeObj?.cases) && item.edgeObj.cases.length > 0;
+        const tagLabel = hasCases
+          ? `IF · ${getEdgeTypeShort(tKey)}`
+          : getEdgeTypeShort(tKey);
+        const sideLabel = getSideLabel(item.edgeKey) || item.edgeLabel;
         eBtn.innerHTML = `
-          <span>Sisi ${escHtml(sideLabel)}</span>
-          <span class="tree-tag ${tKey !== 'none' ? 'tree-tag--active' : ''}">${escHtml(EDGE_TYPE_SHORT[tKey] || tKey)}</span>
+          <span>${escHtml(t('st.common.edgeLabel', { side: sideLabel }))}</span>
+          <span class="tree-tag ${(tKey !== 'none' || hasCases) ? 'tree-tag--active' : ''}">${escHtml(tagLabel)}</span>
         `;
         eBtn.addEventListener('click', () => {
+          expandedPanelIds.add(item.panelId);
           selectedTarget = { kind: 'edge', panelId: item.panelId, edgeKey: item.edgeKey, cutoutId: null, seamId: null, seamLabel: '' };
-          openRightInspectorIfCollapsed();
+          openRightInspectorIfCollapsed(true);
           renderLeftDrawer();
           renderRightInspector();
           refreshOutputsOnly();
+          focusCanvasOnSelectedTarget();
         });
-        grp.appendChild(eBtn);
+        edgesBody.appendChild(eBtn);
       });
+      grp.appendChild(edgesBody);
 
       const directChildren = allEntries.filter(c => c.parentId === entry.id);
       if (directChildren.length > 0) {
@@ -1988,45 +2741,62 @@ function renderLeftDrawer() {
   }
 
   if (activeRailSection === 'folds') {
-    if (titleEl) titleEl.textContent = 'Lipatan & Dalam';
+    if (titleEl) titleEl.textContent = t('st.drawer.titleFolds');
     if (addBtn) addBtn.hidden = true;
 
     const previewGeom = evaluateBlueprint(blueprint, liveValues, { includeHitMap: true });
     const seamFolds = previewGeom?.hitMap?.seamFolds || [];
 
     const seamSec = document.createElement('div');
-    seamSec.className = 'tree-group';
-    seamSec.innerHTML = `<div class="tree-panel-row"><span class="c-sec-title">Garis Lipat Antar Panel</span></div>`;
+    seamSec.className = `tree-group ${seamFoldsExpanded ? '' : 'is-collapsed'}`;
+    const seamHead = document.createElement('div');
+    seamHead.className = 'tree-panel-row tree-panel-row--collapsible';
+    const seamToggleBtn = document.createElement('button');
+    seamToggleBtn.type = 'button';
+    seamToggleBtn.className = 'tree-seam-head-btn';
+    seamToggleBtn.setAttribute('aria-expanded', String(seamFoldsExpanded));
+    seamToggleBtn.innerHTML = `<span style="display:inline-flex;align-items:center;gap:5px;"><span class="tree-chev" aria-hidden="true">&#9662;</span><span class="c-sec-title">${escHtml(t('st.folds.seamsHead'))}</span></span><span class="tree-tag">${seamFolds.length}</span>`;
+    seamToggleBtn.addEventListener('click', () => {
+      seamFoldsExpanded = !seamFoldsExpanded;
+      renderLeftDrawer();
+    });
+    seamHead.appendChild(seamToggleBtn);
+    seamSec.appendChild(seamHead);
+
+    const seamBody = document.createElement('div');
+    seamBody.className = 'tree-group-body';
     if (seamFolds.length === 0) {
       const p = document.createElement('p');
       p.className = 'c-hint';
       p.style.padding = '6px';
-      p.textContent = 'Belum ada garis sambungan antar panel.';
-      seamSec.appendChild(p);
+      p.textContent = t('st.folds.noSeams');
+      seamBody.appendChild(p);
     } else {
       seamFolds.forEach(sf => {
         const b = document.createElement('button');
         b.type = 'button';
         const isSel = selectedTarget.kind === 'seamFold' && selectedTarget.seamId === sf.id;
         b.className = `tree-edge-btn ${isSel ? 'is-selected' : ''}`;
-        const tag = !sf.enabled ? 'Mati' : (sf.mode === 'cut' ? 'Potong' : 'Lipat');
+        const tag = !sf.enabled ? (getLang() === 'id' ? 'Mati' : 'Off') : (sf.mode === 'cut' ? (getLang() === 'id' ? 'Potong' : 'Cut') : (getLang() === 'id' ? 'Lipat' : 'Fold'));
         b.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(sf.label)}</span><span class="tree-tag">${tag}</span>`;
         b.addEventListener('click', () => {
           selectedTarget = { kind: 'seamFold', panelId: null, edgeKey: null, cutoutId: null, seamId: sf.id, seamLabel: sf.label };
-          openRightInspectorIfCollapsed();
+          openRightInspectorIfCollapsed(true);
           renderLeftDrawer();
           renderRightInspector();
           refreshOutputsOnly();
+          focusCanvasOnSelectedTarget();
         });
-        seamSec.appendChild(b);
+        seamBody.appendChild(b);
       });
     }
+    seamSec.appendChild(seamBody);
     body.appendChild(seamSec);
 
     if (!Array.isArray(blueprint.cutouts)) blueprint.cutouts = [];
     const cutSec = document.createElement('div');
     cutSec.className = 'tree-group';
-    cutSec.innerHTML = `<div class="tree-panel-row"><span class="c-sec-title">Garis &amp; Lubang Dalam</span></div>`;
+    cutSec.innerHTML = `<div class="tree-panel-row"><span class="c-sec-title">${escHtml(t('st.folds.cutoutsHead'))}</span></div>`;
 
     blueprint.cutouts.forEach((cItem, idx) => {
       const row = document.createElement('div');
@@ -2044,7 +2814,7 @@ function renderLeftDrawer() {
       btn.style.textAlign = 'left';
       btn.style.font = 'inherit';
       btn.style.cursor = 'pointer';
-      btn.textContent = cItem.name || `Item #${idx + 1}`;
+      btn.textContent = cItem.name || t('st.folds.itemDefault', { idx: idx + 1 });
       btn.addEventListener('click', () => {
         selectedTarget = { kind: 'cutout', panelId: cItem.panelId, edgeKey: null, cutoutId: cItem.id, seamId: null, seamLabel: '' };
         openRightInspectorIfCollapsed();
@@ -2058,7 +2828,7 @@ function renderLeftDrawer() {
       delB.style.minInlineSize = '22px';
       delB.style.minBlockSize = '22px';
       delB.style.padding = '0';
-      delB.setAttribute('aria-label', `Hapus ${cItem.name}`);
+      delB.setAttribute('aria-label', t('st.common.delNamed', { name: cItem.name }));
       delB.innerHTML = STUDIO_ICONS.trash;
       delB.addEventListener('click', () => {
         pushHistory();
@@ -2079,11 +2849,15 @@ function renderLeftDrawer() {
     addBar.style.gridTemplateColumns = '1fr 1fr';
     addBar.style.gap = '4px';
     [
-      { shape: 'line', layer: 'fold', title: '+ Lipat' },
+      { shape: 'line', layer: 'fold', title: getLang() === 'id' ? '+ Lipat' : '+ Fold' },
       { shape: 'line', layer: 'cut', title: '+ Slit' },
-      { shape: 'rect', layer: 'cut', title: '+ Kotak' },
+      { shape: 'path', layer: 'cut', title: t('st.ef.addPath') },
+      { shape: 'hook_tab', layer: 'cut', title: getLang() === 'id' ? '+ Kait' : '+ Hook' },
+      { shape: 'lock_slot', layer: 'cut', title: getLang() === 'id' ? '+ Slot' : '+ Slot' },
+      { shape: 'u_cut', layer: 'cut', title: '+ U-Cut' },
+      { shape: 'rect', layer: 'cut', title: getLang() === 'id' ? '+ Kotak' : '+ Rect' },
       { shape: 'stadium', layer: 'cut', title: '+ Handle' },
-      { shape: 'circle', layer: 'cut', title: '+ Lubang' }
+      { shape: 'circle', layer: 'cut', title: getLang() === 'id' ? '+ Lubang' : '+ Hole' }
     ].forEach(preset => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -2092,7 +2866,7 @@ function renderLeftDrawer() {
       b.addEventListener('click', () => {
         pushHistory();
         const cid = `cut_${Date.now().toString(36).slice(-4)}`;
-        blueprint.cutouts.push({
+        const baseItem = {
           id: cid,
           name: preset.title.replace(/^\+\s*/, ''),
           panelId: defaultPanelId,
@@ -2111,8 +2885,36 @@ function renderLeftDrawer() {
           wRule: { mode: 'fixed', value: 50 },
           hRule: { mode: 'fixed', value: 22 },
           diameterRule: { mode: 'fixed', value: 18 },
-          radiusRule: { mode: 'fixed', value: 4 }
-        });
+          radiusRule: { mode: 'fixed', value: preset.shape === 'u_cut' ? 11 : (preset.shape === 'hook_tab' ? 7.5 : (preset.shape === 'lock_slot' ? 2 : 4)) }
+        };
+        if (preset.shape === 'path') {
+          baseItem.close = false;
+          baseItem.mirrorX = false;
+          baseItem.startRadiusRule = { mode: 'fixed', value: 0 };
+          baseItem.segments = [
+            { kind: 'dir', dir: 'in', length: { mode: 'fixed', value: 14 }, radius: { mode: 'fixed', value: 4 }, bulge: { mode: 'fixed', value: 0 } },
+            { kind: 'dir', dir: 'forward', length: { mode: 'fixed', value: 24 }, radius: { mode: 'fixed', value: 4 }, bulge: { mode: 'fixed', value: 0 } },
+            { kind: 'dir', dir: 'out', length: { mode: 'fixed', value: 14 }, radius: { mode: 'fixed', value: 0 }, bulge: { mode: 'fixed', value: 0 } }
+          ];
+        } else if (preset.shape === 'hook_tab') {
+          baseItem.orient = 'down';
+          baseItem.mirrorX = false;
+          baseItem.widthRule = { mode: 'fixed', value: 24 };
+          baseItem.depthRule = { mode: 'fixed', value: 22 };
+          baseItem.bevelRule = { mode: 'fixed', value: 2 };
+        } else if (preset.shape === 'lock_slot') {
+          baseItem.orient = 'left';
+          baseItem.mirrorX = false;
+          baseItem.spanRule = { mode: 'fixed', value: 25 };
+          baseItem.depthRule = { mode: 'fixed', value: 3 };
+          baseItem.bevelRule = { mode: 'fixed', value: 3 };
+        } else if (preset.shape === 'u_cut') {
+          baseItem.orient = 'down';
+          baseItem.mirrorX = false;
+          baseItem.widthRule = { mode: 'fixed', value: 22 };
+          baseItem.depthRule = { mode: 'fixed', value: 14 };
+        }
+        blueprint.cutouts.push(baseItem);
         selectedTarget = { kind: 'cutout', panelId: defaultPanelId, edgeKey: null, cutoutId: cid, seamId: null, seamLabel: '' };
         openRightInspectorIfCollapsed();
         renderAllPanels();
@@ -2124,7 +2926,7 @@ function renderLeftDrawer() {
   }
 
   if (activeRailSection === 'vars') {
-    if (titleEl) titleEl.textContent = 'Parameter & fx';
+    if (titleEl) titleEl.textContent = t('st.drawer.titleVars');
     if (addBtn) addBtn.hidden = true;
 
     if (!Array.isArray(blueprint.params) || blueprint.params.length === 0) {
@@ -2146,7 +2948,7 @@ function renderLeftDrawer() {
     // Section 1: User-Editable Input Parameters (beyond L, W, H)
     const paramSec = document.createElement('div');
     paramSec.className = 'c-sec';
-    paramSec.innerHTML = `<div class="c-sec-head"><span class="c-sec-title">Parameter Input Ukuran</span><button type="button" class="st-icon-btn" id="btn-add-param" title="Tambah parameter input baru selain L, W, H">${STUDIO_ICONS.plus}</button></div>`;
+    paramSec.innerHTML = `<div class="c-sec-head"><span class="c-sec-title">${escHtml(t('st.vars.paramsHead'))}</span><button type="button" class="st-icon-btn" id="btn-add-param" title="${escHtml(t('st.vars.addParamTitle'))}">${STUDIO_ICONS.plus}</button></div>`;
     paramSec.querySelector('#btn-add-param').addEventListener('click', () => {
       pushHistory();
       const usedKeys = new Set([
@@ -2159,7 +2961,7 @@ function renderLeftDrawer() {
       const newKey = `param${idx}`;
       const newParam = {
         key: newKey,
-        label: `Ukuran ${idx}`,
+        label: t('st.vars.defaultLabel', { idx }),
         unit: 'mm',
         def: 30,
         min: 0,
@@ -2182,12 +2984,12 @@ function renderLeftDrawer() {
       const grid = document.getElementById('stress-grid-container');
       if (grid) grid.dataset.cardSignature = '';
       renderAllPanels();
-      showToast(`Parameter input "${newKey}" ditambahkan.`);
+      showToast(t('st.toast.paramAdded', { key: newKey }));
     });
 
     const coreHint = document.createElement('p');
     coreHint.className = 'c-hint';
-    coreHint.textContent = 'L, W, H selalu tersedia. Klik + untuk menambah input ukuran tambahan (mis. L_atas, rim, sudut).';
+    coreHint.textContent = t('st.vars.coreHint');
     paramSec.appendChild(coreHint);
 
     const extraParams = blueprint.params.filter(p => p && p.key && !['L', 'W', 'H', 'bleed'].includes(p.key));
@@ -2204,20 +3006,20 @@ function renderLeftDrawer() {
         <div style="display:grid;grid-template-columns:1fr 52px auto;gap:4px;align-items:center;">
           <input type="text" id="${pkId}" class="c-input" style="font-family:var(--f-mono);font-weight:600;" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escHtml(pItem.key)}" aria-label="Kode parameter" title="Kode variabel untuk rumus & guardrail">
           <input type="text" id="${puId}" class="c-input" style="text-align:center;" value="${escHtml(pItem.unit || 'mm')}" aria-label="Satuan" title="Satuan (mm / deg)">
-          <button type="button" class="st-icon-btn" style="min-inline-size:22px;min-block-size:22px;padding:0;" aria-label="Hapus parameter ${escHtml(pItem.key)}" title="Hapus parameter">${STUDIO_ICONS.trash}</button>
+          <button type="button" class="st-icon-btn" style="min-inline-size:22px;min-block-size:22px;padding:0;" aria-label="${escHtml(t('st.vars.delParamAria', { key: pItem.key }))}" title="${escHtml(t('st.vars.delParamTitle'))}">${STUDIO_ICONS.trash}</button>
         </div>
-        <input type="text" id="${plId}" class="c-input" value="${escHtml(pItem.label || pItem.key)}" aria-label="Label tampilan" placeholder="Label tampilan (mis. Lebar Atas)">
+        <input type="text" id="${plId}" class="c-input" value="${escHtml(pItem.label || pItem.key)}" aria-label="${escHtml(pItem.key)}" placeholder="Label">
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;">
           <div>
-            <label for="${pdId}" class="c-sec-title">Default</label>
+            <label for="${pdId}" class="c-sec-title">${escHtml(t('st.common.default'))}</label>
             <input type="number" id="${pdId}" class="c-input" step="any" value="${Number.isFinite(Number(pItem.def)) ? Number(pItem.def) : 30}">
           </div>
           <div>
-            <label for="${pminId}" class="c-sec-title">Min</label>
+            <label for="${pminId}" class="c-sec-title">${escHtml(t('st.common.min'))}</label>
             <input type="number" id="${pminId}" class="c-input" step="any" value="${Number.isFinite(Number(pItem.min)) ? Number(pItem.min) : 0}">
           </div>
           <div>
-            <label for="${pmaxId}" class="c-sec-title">Maks</label>
+            <label for="${pmaxId}" class="c-sec-title">${escHtml(t('st.common.max'))}</label>
             <input type="number" id="${pmaxId}" class="c-input" step="any" value="${Number.isFinite(Number(pItem.max)) ? Number(pItem.max) : 2000}">
           </div>
         </div>
@@ -2227,7 +3029,7 @@ function renderLeftDrawer() {
         const clean = e.target.value.replace(/[^a-zA-Z0-9_]/g, '');
         if (!clean || /^[0-9]/.test(clean) || RESERVED_KEYS.has(clean)) {
           e.target.value = pItem.key;
-          showToast('Nama parameter tidak valid atau bentrok dengan kata cadangan.');
+          showToast(t('st.toast.paramInvalid'));
           return;
         }
         if (clean === pItem.key) return;
@@ -2235,7 +3037,7 @@ function renderLeftDrawer() {
           blueprint.variables.some(v => v?.key === clean);
         if (dup) {
           e.target.value = pItem.key;
-          showToast(`Nama "${clean}" sudah dipakai.`);
+          showToast(t('st.toast.paramDuplicate', { name: clean }));
           return;
         }
         pushHistory();
@@ -2329,13 +3131,13 @@ function renderLeftDrawer() {
     // Section 2: Derived Formula Helper Variables (fx)
     const varSec = document.createElement('div');
     varSec.className = 'c-sec';
-    varSec.innerHTML = `<div class="c-sec-head"><span class="c-sec-title">Variabel Rumus Bantu (fx)</span><button type="button" class="st-icon-btn" id="btn-add-fx-var" title="Tambah variabel rumus bantu">${STUDIO_ICONS.plus}</button></div>`;
+    varSec.innerHTML = `<div class="c-sec-head"><span class="c-sec-title">${escHtml(t('st.vars.fxHead'))}</span><button type="button" class="st-icon-btn" id="btn-add-fx-var" title="${escHtml(t('st.vars.addFxTitle'))}">${STUDIO_ICONS.plus}</button></div>`;
     varSec.querySelector('#btn-add-fx-var').addEventListener('click', () => {
       pushHistory();
       const n = (blueprint.variables?.length || 0) + 1;
       blueprint.variables.push({
         key: `var${n}`,
-        label: `Variabel ${n}`,
+        label: t('st.vars.fxDefaultLabel', { idx: n }),
         rule: { mode: 'formula', expr: '0.5 * W', minExpr: '', maxExpr: '' }
       });
       renderAllPanels();
@@ -2344,7 +3146,7 @@ function renderLeftDrawer() {
     if (blueprint.variables.length === 0) {
       const hint = document.createElement('p');
       hint.className = 'c-hint';
-      hint.textContent = 'Klik + untuk membuat variabel rumus turunan (mis. dustH, lidT).';
+      hint.textContent = t('st.vars.fxHint');
       varSec.appendChild(hint);
     }
 
@@ -2354,8 +3156,8 @@ function renderLeftDrawer() {
       const kId = nextUid('vk');
       card.innerHTML = `
         <div class="c-sec-head">
-          <input type="text" id="${kId}" class="c-input" style="max-width:110px;font-family:var(--f-mono);font-weight:600;" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escHtml(vItem.key)}" aria-label="Nama variabel">
-          <button type="button" class="st-icon-btn" style="min-inline-size:22px;min-block-size:22px;padding:0;" aria-label="Hapus variabel ${escHtml(vItem.key)}" title="Hapus variabel">${STUDIO_ICONS.trash}</button>
+          <input type="text" id="${kId}" class="c-input" style="max-width:110px;font-family:var(--f-mono);font-weight:600;" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escHtml(vItem.key)}" aria-label="${escHtml(vItem.key)}">
+          <button type="button" class="st-icon-btn" style="min-inline-size:22px;min-block-size:22px;padding:0;" aria-label="${escHtml(t('st.vars.delFxAria', { key: vItem.key }))}" title="${escHtml(t('st.vars.delFxTitle'))}">${STUDIO_ICONS.trash}</button>
         </div>
       `;
       card.querySelector(`#${kId}`).addEventListener('change', (e) => {
@@ -2374,7 +3176,7 @@ function renderLeftDrawer() {
       });
       card.appendChild(
         createSmartRuleRow({
-          label: 'Nilai',
+          label: t('st.common.value'),
           getRule: () => vItem.rule,
           setRule: r => { vItem.rule = r; },
           scope
@@ -2387,7 +3189,7 @@ function renderLeftDrawer() {
   }
 
   // activeRailSection === 'meta'
-  if (titleEl) titleEl.textContent = 'Info & Batas';
+  if (titleEl) titleEl.textContent = t('st.drawer.titleMeta');
   if (addBtn) addBtn.hidden = true;
 
   const metaCard = document.createElement('div');
@@ -2395,40 +3197,52 @@ function renderLeftDrawer() {
   metaCard.innerHTML = `
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
       <div>
-        <label for="inp-meta-label" class="c-sec-title">Name (EN)</label>
+        <label for="inp-meta-label" class="c-sec-title">${escHtml(t('st.meta.nameEn'))}</label>
         <input type="text" id="inp-meta-label" class="c-input" value="${escHtml(blueprint.label || '')}">
       </div>
       <div>
-        <label for="inp-meta-label-id" class="c-sec-title">Nama (ID)</label>
+        <label for="inp-meta-label-id" class="c-sec-title">${escHtml(t('st.meta.nameId'))}</label>
         <input type="text" id="inp-meta-label-id" class="c-input" placeholder="Bahasa Indonesia" value="${escHtml(blueprint.labelId || '')}">
       </div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
       <div>
-        <label for="inp-meta-role" class="c-sec-title">Type (EN)</label>
+        <label for="inp-meta-role" class="c-sec-title">${escHtml(t('st.meta.typeEn'))}</label>
         <input type="text" id="inp-meta-role" class="c-input" value="${escHtml(blueprint.role || 'STUDIO / CARTON')}">
       </div>
       <div>
-        <label for="inp-meta-role-id" class="c-sec-title">Tipe (ID)</label>
+        <label for="inp-meta-role-id" class="c-sec-title">${escHtml(t('st.meta.typeId'))}</label>
         <input type="text" id="inp-meta-role-id" class="c-input" placeholder="KARTON / STUDIO" value="${escHtml(blueprint.roleId || '')}">
       </div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
       <div>
-        <label for="inp-meta-id" class="c-sec-title">ID (.js)</label>
+        <label for="inp-meta-id" class="c-sec-title">${escHtml(t('st.meta.id'))}</label>
         <input type="text" id="inp-meta-id" class="c-input" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escHtml(blueprint.id || '')}" ${editBoxId ? 'readonly' : ''}>
       </div>
       <div>
-        <label for="inp-meta-code" class="c-sec-title">Kode</label>
+        <label for="inp-meta-code" class="c-sec-title">${escHtml(t('st.meta.code'))}</label>
         <input type="text" id="inp-meta-code" class="c-input" autocorrect="off" autocapitalize="none" spellcheck="false" value="${escHtml(blueprint.code || 'DL-STU-001')}">
       </div>
     </div>
-    <div>
-      <label for="sel-meta-bleed" class="c-sec-title">Mode Bleed</label>
-      <select id="sel-meta-bleed" class="c-select">
-        <option value="offset" ${blueprint.bleedMode !== 'bbox' ? 'selected' : ''}>Ikuti Kontur (Offset)</option>
-        <option value="bbox" ${blueprint.bleedMode === 'bbox' ? 'selected' : ''}>Kotak Luar (BBox)</option>
-      </select>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+      <div>
+        <label for="sel-meta-category" class="c-sec-title">${escHtml(t('st.meta.category'))}</label>
+        <select id="sel-meta-category" class="c-select">
+          <option value="CUSTOM" ${(!blueprint.category || blueprint.category === 'CUSTOM') ? 'selected' : ''}>Custom</option>
+          <option value="CARTON" ${blueprint.category === 'CARTON' ? 'selected' : ''}>Carton</option>
+          <option value="TRAY" ${blueprint.category === 'TRAY' ? 'selected' : ''}>Tray</option>
+          <option value="GABLE" ${blueprint.category === 'GABLE' ? 'selected' : ''}>Gable</option>
+          <option value="CARRIER" ${blueprint.category === 'CARRIER' ? 'selected' : ''}>Carrier</option>
+        </select>
+      </div>
+      <div>
+        <label for="sel-meta-bleed" class="c-sec-title">${escHtml(t('st.meta.bleedMode'))}</label>
+        <select id="sel-meta-bleed" class="c-select">
+          <option value="offset" ${blueprint.bleedMode !== 'bbox' ? 'selected' : ''}>${escHtml(t('st.meta.bleedOffset'))}</option>
+          <option value="bbox" ${blueprint.bleedMode === 'bbox' ? 'selected' : ''}>${escHtml(t('st.meta.bleedBbox'))}</option>
+        </select>
+      </div>
     </div>
   `;
   metaCard.querySelector('#inp-meta-label').addEventListener('input', (e) => {
@@ -2462,18 +3276,54 @@ function renderLeftDrawer() {
     blueprint.roleId = e.target.value;
     refreshOutputsOnly();
   });
+  metaCard.querySelector('#sel-meta-category')?.addEventListener('change', (e) => {
+    blueprint.category = e.target.value;
+    refreshOutputsOnly();
+  });
   metaCard.querySelector('#sel-meta-bleed').addEventListener('change', (e) => {
     blueprint.bleedMode = e.target.value;
     refreshOutputsOnly();
   });
   body.appendChild(metaCard);
 
+  // Auto-generate catalog icon card
+  const iconCard = document.createElement('div');
+  iconCard.className = 'c-sec';
+  iconCard.innerHTML = `
+    <div class="c-sec-head"><span class="c-sec-title">${escHtml(t('st.meta.iconHead'))}</span></div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span class="st-icon-preview-box" id="meta-icon-preview">${blueprint.icon || DEFAULT_STUDIO_ICON}</span>
+      <div style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:0;">
+        <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-gen-icon" style="justify-content:center;">${escHtml(t('st.meta.genIcon'))}</button>
+        <button type="button" class="st-icon-btn" id="btn-reset-icon" style="justify-content:center;font-size:10px;">${escHtml(t('st.meta.resetIcon'))}</button>
+      </div>
+    </div>
+  `;
+  iconCard.querySelector('#btn-gen-icon')?.addEventListener('click', () => {
+    pushHistory();
+    const g = lastEvalGeom || evaluateBlueprint(blueprint, liveValues, { includeHitMap: false });
+    blueprint.icon = generateCatalogIconSvgFromGeom(g);
+    const pv = iconCard.querySelector('#meta-icon-preview');
+    if (pv) pv.innerHTML = blueprint.icon;
+    checkDirtyAgainstBaseline();
+    showToast(t('st.toast.iconGenerated'));
+  });
+  iconCard.querySelector('#btn-reset-icon')?.addEventListener('click', () => {
+    pushHistory();
+    blueprint.icon = DEFAULT_STUDIO_ICON;
+    const pv = iconCard.querySelector('#meta-icon-preview');
+    if (pv) pv.innerHTML = blueprint.icon;
+    checkDirtyAgainstBaseline();
+    showToast(t('st.toast.iconReset'));
+  });
+  body.appendChild(iconCard);
+
   if (!Array.isArray(blueprint.constraints)) blueprint.constraints = [];
   else blueprint.constraints = normalizeRules(blueprint.constraints);
 
   const rulesCard = document.createElement('div');
   rulesCard.className = 'c-sec';
-  rulesCard.innerHTML = `<div class="c-sec-head"><span class="c-sec-title">Aturan Batas / Guardrail (${blueprint.constraints.length})</span><button type="button" class="st-icon-btn" id="btn-add-rule" title="Tambah aturan guardrail (mis. W >= 2 × H)">${STUDIO_ICONS.plus}</button></div>`;
+  rulesCard.innerHTML = `<div class="c-sec-head"><span class="c-sec-title">${escHtml(t('st.meta.rulesHead', { count: blueprint.constraints.length }))}</span><button type="button" class="st-icon-btn" id="btn-add-rule" title="W >= 2 × H">${STUDIO_ICONS.plus}</button></div>`;
   rulesCard.querySelector('#btn-add-rule').addEventListener('click', () => {
     pushHistory();
     blueprint.constraints.push({
@@ -2491,7 +3341,7 @@ function renderLeftDrawer() {
   if (blueprint.constraints.length === 0) {
     const emptyHint = document.createElement('p');
     emptyHint.className = 'c-hint';
-    emptyHint.textContent = 'Klik + untuk menambah guardrail (mis. W >= 2 × H).';
+    emptyHint.textContent = t('st.meta.rulesEmpty');
     rulesCard.appendChild(emptyHint);
   }
 
@@ -2547,15 +3397,15 @@ function renderLeftDrawer() {
     topRow.style.gap = '4px';
     topRow.style.alignItems = 'center';
     topRow.innerHTML = `
-      <select class="c-select" aria-label="Jenis guardrail ${idx + 1}">
-        <option value="rel" ${m.kind === 'rel' ? 'selected' : ''}>Relasi 2 Ukuran</option>
-        <option value="bound" ${m.kind === 'bound' ? 'selected' : ''}>Batas Angka</option>
+      <select class="c-select" aria-label="${escHtml(t('st.meta.rulesHead', { count: idx + 1 }))}">
+        <option value="rel" ${m.kind === 'rel' ? 'selected' : ''}>${escHtml(t('st.meta.ruleRel'))}</option>
+        <option value="bound" ${m.kind === 'bound' ? 'selected' : ''}>${escHtml(t('st.meta.ruleBound'))}</option>
       </select>
-      <select class="c-select" aria-label="Tingkat batas ${idx + 1}">
-        <option value="error" ${rule.severity !== 'warn' ? 'selected' : ''}>Error</option>
-        <option value="warn" ${rule.severity === 'warn' ? 'selected' : ''}>Warn</option>
+      <select class="c-select" aria-label="Severity ${idx + 1}">
+        <option value="error" ${rule.severity !== 'warn' ? 'selected' : ''}>${escHtml(t('st.meta.ruleErr'))}</option>
+        <option value="warn" ${rule.severity === 'warn' ? 'selected' : ''}>${escHtml(t('st.meta.ruleWarn'))}</option>
       </select>
-      <button type="button" class="st-icon-btn" style="min-inline-size:22px;min-block-size:22px;padding:0;" title="Hapus aturan">${STUDIO_ICONS.trash}</button>
+      <button type="button" class="st-icon-btn" style="min-inline-size:22px;min-block-size:22px;padding:0;" title="${escHtml(t('st.meta.delRuleTitle'))}">${STUDIO_ICONS.trash}</button>
     `;
     const [kindSel, sevSel, delBtn] = topRow.children;
     kindSel.addEventListener('change', (e) => {
@@ -2585,10 +3435,10 @@ function renderLeftDrawer() {
     const msgInp = document.createElement('input');
     msgInp.type = 'text';
     msgInp.className = 'c-input';
-    msgInp.setAttribute('aria-label', `Pesan aturan batas ${idx + 1}`);
+    msgInp.setAttribute('aria-label', t('st.meta.ruleMsgAria', { idx: idx + 1 }));
     msgInp.value = rule.message || '';
     const syncMsgPlaceholder = () => {
-      msgInp.placeholder = describeConstraint(rule) || 'Pesan batas...';
+      msgInp.placeholder = describeConstraint(rule) || t('st.meta.ruleMsgPh');
     };
     syncMsgPlaceholder();
 
@@ -2602,9 +3452,9 @@ function renderLeftDrawer() {
       exprRow.innerHTML = `
         <select class="c-select" aria-label="Parameter kiri">${pOpts(m.p1)}</select>
         <select class="c-select" aria-label="Operator">${['>=', '<='].map(op => `<option value="${op}" ${m.op === op ? 'selected' : ''}>${op}</option>`).join('')}</select>
-        <input type="number" class="c-input" step="any" value="${m.factor}" aria-label="Faktor pengali" style="text-align:center;">
+        <input type="number" class="c-input" step="any" value="${m.factor}" aria-label="Factor" style="text-align:center;">
         <span class="c-sec-title" style="text-align:center;">&times;</span>
-        <select class="c-select" aria-label="Parameter pembanding">${pOpts(m.p2)}</select>
+        <select class="c-select" aria-label="Param 2">${pOpts(m.p2)}</select>
       `;
       const [p1Sel, opSel, facInp, , p2Sel] = exprRow.children;
       const offRow = document.createElement('div');
@@ -2613,7 +3463,7 @@ function renderLeftDrawer() {
       offRow.style.gap = '4px';
       offRow.style.alignItems = 'center';
       offRow.innerHTML = `
-        <span class="c-sec-title">+ Offset (mm)</span>
+        <span class="c-sec-title">${escHtml(t('st.meta.offsetMm'))}</span>
         <input type="number" class="c-input" step="any" value="${m.offset}" aria-label="Offset mm">
       `;
       const offInp = offRow.querySelector('input');
@@ -2670,15 +3520,375 @@ function renderLeftDrawer() {
   body.appendChild(rulesCard);
 }
 
+function renderCustomPathStepsEditor({
+  container,
+  segments,
+  scope,
+  extraVars = [],
+  allowAnchor = false,
+  axisBUp = true,
+  keyPrefix = 'path',
+  onAfterChange = null
+}) {
+  const head = document.createElement('div');
+  head.className = 'c-sec-head';
+  head.innerHTML = `<span class="c-sec-title">${escHtml(t('st.step.head', { count: segments.length }))}</span>`;
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'st-icon-btn st-icon-btn--outlined';
+  addBtn.style.minBlockSize = '22px';
+  addBtn.textContent = t('st.step.add');
+  addBtn.addEventListener('click', () => {
+    pushHistory();
+    segments.push({
+      kind: 'dir',
+      dir: segments.length === 0 ? (axisBUp ? 'in' : 'forward') : 'forward',
+      length: { mode: 'fixed', value: 15 },
+      radius: { mode: 'fixed', value: 0 },
+      bulge: { mode: 'fixed', value: 0 }
+    });
+    expandedPathStepKey = `${keyPrefix}:${segments.length - 1}`;
+    renderRightInspector();
+    refreshOutputsOnly();
+  });
+  head.appendChild(addBtn);
+  container.appendChild(head);
+
+  const list = document.createElement('div');
+  list.className = 'sub-step-list';
+
+  segments.forEach((seg, sIdx) => {
+    const stepKey = `${keyPrefix}:${sIdx}`;
+    const isOpen = expandedPathStepKey === stepKey;
+    const item = document.createElement('div');
+    item.className = `sub-step-item ${isOpen ? 'is-open' : ''}`;
+
+    const summary = document.createElement('div');
+    summary.className = 'step-summary';
+    const sumBtn = document.createElement('button');
+    sumBtn.type = 'button';
+    sumBtn.className = 'step-summary-btn';
+    const updateSumText = () => {
+      const bVal = round3(evalRule(seg.bulge ?? seg.bulgeRule ?? 0, scope, 0));
+      const bTxt = Math.abs(bVal) >= 0.05 ? ` · ◠${bVal}` : '';
+      sumBtn.textContent = `${describeCustomStepSummary(seg, sIdx, scope)}${bTxt}`;
+    };
+    updateSumText();
+    sumBtn.addEventListener('click', () => {
+      expandedPathStepKey = isOpen ? '' : stepKey;
+      renderRightInspector();
+    });
+
+    const actWrap = document.createElement('div');
+    actWrap.style.display = 'flex';
+    actWrap.style.gap = '2px';
+
+    const upB = document.createElement('button');
+    upB.type = 'button';
+    upB.className = 'st-icon-btn';
+    upB.style.minInlineSize = '20px';
+    upB.style.minBlockSize = '20px';
+    upB.style.padding = '0';
+    upB.setAttribute('aria-disabled', String(sIdx === 0));
+    upB.title = t('st.common.up');
+    upB.innerHTML = STUDIO_ICONS.moveUp;
+    upB.addEventListener('click', () => {
+      if (sIdx === 0) return;
+      pushHistory();
+      [segments[sIdx - 1], segments[sIdx]] = [segments[sIdx], segments[sIdx - 1]];
+      expandedPathStepKey = `${keyPrefix}:${sIdx - 1}`;
+      renderRightInspector();
+      refreshOutputsOnly();
+    });
+
+    const dnB = document.createElement('button');
+    dnB.type = 'button';
+    dnB.className = 'st-icon-btn';
+    dnB.style.minInlineSize = '20px';
+    dnB.style.minBlockSize = '20px';
+    dnB.style.padding = '0';
+    dnB.setAttribute('aria-disabled', String(sIdx === segments.length - 1));
+    dnB.title = t('st.common.down');
+    dnB.innerHTML = STUDIO_ICONS.moveDown;
+    dnB.addEventListener('click', () => {
+      if (sIdx === segments.length - 1) return;
+      pushHistory();
+      [segments[sIdx + 1], segments[sIdx]] = [segments[sIdx], segments[sIdx + 1]];
+      expandedPathStepKey = `${keyPrefix}:${sIdx + 1}`;
+      renderRightInspector();
+      refreshOutputsOnly();
+    });
+
+    const delB = document.createElement('button');
+    delB.type = 'button';
+    delB.className = 'st-icon-btn';
+    delB.style.minInlineSize = '20px';
+    delB.style.minBlockSize = '20px';
+    delB.style.padding = '0';
+    delB.setAttribute('aria-label', t('st.step.delAria', { idx: sIdx + 1 }));
+    delB.innerHTML = STUDIO_ICONS.trash;
+    delB.addEventListener('click', () => {
+      pushHistory();
+      segments.splice(sIdx, 1);
+      expandedPathStepKey = segments.length > 0 ? `${keyPrefix}:${Math.min(sIdx, segments.length - 1)}` : '';
+      renderRightInspector();
+      refreshOutputsOnly();
+    });
+
+    actWrap.appendChild(upB);
+    actWrap.appendChild(dnB);
+    actWrap.appendChild(delB);
+    summary.appendChild(sumBtn);
+    summary.appendChild(actWrap);
+    item.appendChild(summary);
+
+    if (isOpen) {
+      const sBody = document.createElement('div');
+      sBody.className = 'sub-step-body';
+
+      const kSel = document.createElement('select');
+      kSel.className = 'c-select';
+      kSel.setAttribute('aria-label', t('st.step.kindAria'));
+      kSel.innerHTML = `
+        <option value="dir" ${(!seg.kind || seg.kind === 'dir') ? 'selected' : ''}>${escHtml(t('st.step.kindDir'))}</option>
+        <option value="angle" ${seg.kind === 'angle' ? 'selected' : ''}>${escHtml(t('st.step.kindAngle'))}</option>
+        <option value="delta" ${seg.kind === 'delta' ? 'selected' : ''}>${escHtml(t('st.step.kindDelta', { axes: axisBUp ? 'Δs, Δd' : 'ΔX, ΔY' }))}</option>
+        ${allowAnchor ? `<option value="anchor" ${seg.kind === 'anchor' ? 'selected' : ''}>${escHtml(t('st.step.kindAnchor'))}</option>` : ''}
+      `;
+      kSel.addEventListener('change', (e) => {
+        pushHistory();
+        const nk = e.target.value;
+        seg.kind = nk;
+        if (nk === 'dir' && !seg.dir) {
+          seg.dir = 'forward';
+          seg.length = seg.length || { mode: 'fixed', value: 15 };
+        } else if (nk === 'angle') {
+          seg.dirOut = seg.dirOut || 'out';
+          seg.dirAlong = seg.dirAlong || 'forward';
+          seg.angleRef = seg.angleRef || 'normal';
+          seg.driveBy = seg.driveBy || 'out';
+          seg.angle = seg.angle || { mode: 'fixed', value: 15 };
+          seg.span = seg.span || { mode: 'fixed', value: 15 };
+        } else if (nk === 'delta') {
+          seg.ds = seg.ds || { mode: 'fixed', value: 10 };
+          seg.dd = seg.dd || { mode: 'fixed', value: 10 };
+        } else if (nk === 'anchor') {
+          seg.anchorRef = seg.anchorRef || 'center';
+          seg.offsetS = seg.offsetS || { mode: 'fixed', value: 0 };
+          seg.targetD = seg.targetD || { mode: 'fixed', value: 15 };
+        }
+        renderRightInspector();
+        refreshOutputsOnly();
+      });
+      sBody.appendChild(kSel);
+
+      const kind = seg.kind || 'dir';
+      if (kind === 'dir') {
+        const dirBar = document.createElement('div');
+        dirBar.className = 'dir-icon-bar';
+        [
+          { key: 'out', title: axisBUp ? t('st.step.out') : t('st.step.up'), icon: STUDIO_ICONS.dirOut },
+          { key: 'forward', title: t('st.step.right'), icon: STUDIO_ICONS.dirFwd },
+          { key: 'in', title: axisBUp ? t('st.step.in') : t('st.step.down'), icon: STUDIO_ICONS.dirIn },
+          { key: 'back', title: t('st.step.left'), icon: STUDIO_ICONS.dirBack }
+        ].forEach(d => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dir-icon-btn';
+          b.setAttribute('aria-pressed', String((seg.dir || 'out') === d.key));
+          b.title = d.title;
+          b.innerHTML = d.icon;
+          b.addEventListener('click', () => {
+            pushHistory();
+            seg.dir = d.key;
+            renderRightInspector();
+            refreshOutputsOnly();
+          });
+          dirBar.appendChild(b);
+        });
+        sBody.appendChild(dirBar);
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.length'), getRule: () => seg.length ?? 15, setRule: r => { seg.length = r; }, scope, extraVars, onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+      } else if (kind === 'angle') {
+        const g2 = document.createElement('div');
+        g2.style.display = 'grid';
+        g2.style.gridTemplateColumns = '1fr 1fr';
+        g2.style.gap = '4px';
+        g2.innerHTML = `
+          <select class="c-select" aria-label="Out/In">
+            <option value="out" ${seg.dirOut !== 'in' ? 'selected' : ''}>${escHtml(axisBUp ? t('st.step.out') : t('st.step.up'))}</option>
+            <option value="in" ${seg.dirOut === 'in' ? 'selected' : ''}>${escHtml(axisBUp ? t('st.step.in') : t('st.step.down'))}</option>
+          </select>
+          <select class="c-select" aria-label="Left/Right">
+            <option value="forward" ${seg.dirAlong !== 'back' ? 'selected' : ''}>${escHtml(t('st.step.right'))}</option>
+            <option value="back" ${seg.dirAlong === 'back' ? 'selected' : ''}>${escHtml(t('st.step.left'))}</option>
+          </select>
+        `;
+        const [selOut, selAl] = g2.querySelectorAll('select');
+        selOut.addEventListener('change', (e) => { pushHistory(); seg.dirOut = e.target.value; refreshOutputsOnly(); });
+        selAl.addEventListener('change', (e) => { pushHistory(); seg.dirAlong = e.target.value; refreshOutputsOnly(); });
+        sBody.appendChild(g2);
+
+        const refSel = document.createElement('select');
+        refSel.className = 'c-select';
+        refSel.setAttribute('aria-label', t('st.step.angleRefAria'));
+        refSel.innerHTML = `
+          <option value="normal" ${seg.angleRef !== 'crease' ? 'selected' : ''}>${escHtml(t('st.step.refNormal'))}</option>
+          <option value="crease" ${seg.angleRef === 'crease' ? 'selected' : ''}>${escHtml(t('st.step.refCrease'))}</option>
+        `;
+        refSel.addEventListener('change', (e) => { pushHistory(); seg.angleRef = e.target.value; refreshOutputsOnly(); });
+        sBody.appendChild(refSel);
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.angle'), getRule: () => seg.angle ?? 15, setRule: r => { seg.angle = r; }, scope, extraVars, unit: '°', onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.span'), getRule: () => seg.span ?? seg.length ?? 15, setRule: r => { seg.span = r; }, scope, extraVars, onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+      } else if (kind === 'delta') {
+        sBody.appendChild(createSmartRuleRow({ label: axisBUp ? t('st.step.ds') : 'ΔX', getRule: () => seg.ds ?? seg.dx ?? 10, setRule: r => { seg.ds = r; delete seg.dx; }, scope, extraVars, onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+        sBody.appendChild(createSmartRuleRow({ label: axisBUp ? t('st.step.dd') : 'ΔY', getRule: () => seg.dd ?? seg.dy ?? 10, setRule: r => { seg.dd = r; delete seg.dy; }, scope, extraVars, onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+      } else if (kind === 'anchor') {
+        const aSel = document.createElement('select');
+        aSel.className = 'c-select';
+        aSel.setAttribute('aria-label', t('st.step.anchorAria'));
+        aSel.innerHTML = `
+          <option value="start" ${seg.anchorRef === 'start' ? 'selected' : ''}>${escHtml(t('st.step.anchorStart'))}</option>
+          <option value="center" ${seg.anchorRef === 'center' ? 'selected' : ''}>${escHtml(t('st.step.anchorCenter'))}</option>
+          <option value="end" ${(!seg.anchorRef || seg.anchorRef === 'end') ? 'selected' : ''}>${escHtml(t('st.step.anchorEnd'))}</option>
+        `;
+        aSel.addEventListener('change', (e) => { pushHistory(); seg.anchorRef = e.target.value; refreshOutputsOnly(); });
+        sBody.appendChild(aSel);
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.offsetS'), getRule: () => seg.offsetS ?? 0, setRule: r => { seg.offsetS = r; }, scope, extraVars, onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.targetD'), getRule: () => seg.targetD ?? 0, setRule: r => { seg.targetD = r; }, scope, extraVars, onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+      }
+
+      sBody.appendChild(createSmartRuleRow({ label: t('st.step.radiusR'), getRule: () => seg.radius ?? 0, setRule: r => { seg.radius = r; }, scope, extraVars, onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+      sBody.appendChild(createSmartRuleRow({ label: t('st.step.bulge'), getRule: () => seg.bulge ?? seg.bulgeRule ?? 0, setRule: r => { seg.bulge = r; delete seg.bulgeRule; }, scope, extraVars, onAfterChange: () => { updateSumText(); onAfterChange?.(); } }));
+      sBody.appendChild(createConditionRow({
+        label: t('st.common.activeIf'),
+        getCond: () => seg.enabledWhen || '',
+        setCond: v => {
+          if (v) seg.enabledWhen = v;
+          else delete seg.enabledWhen;
+        },
+        getScope: () => scope,
+        extraVars,
+        placeholder: getLang() === 'id' ? 'opsional' : 'optional',
+        onAfterChange: () => { updateSumText(); onAfterChange?.(); }
+      }));
+      item.appendChild(sBody);
+    }
+
+    list.appendChild(item);
+  });
+
+  container.appendChild(list);
+}
+
+function renderPolylinePointsEditor({
+  container,
+  points,
+  scope,
+  extraVars = [],
+  xKey = 'sRule',
+  yKey = 'dRule',
+  xLabel = 'Posisi s',
+  yLabel = 'Jarak d'
+}) {
+  const head = document.createElement('div');
+  head.className = 'c-sec-head';
+  head.innerHTML = `<span class="c-sec-title">${escHtml(t('st.pts.head', { count: points.length }))}</span>`;
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'st-icon-btn st-icon-btn--outlined';
+  addBtn.style.minBlockSize = '22px';
+  addBtn.textContent = t('st.pts.add');
+  addBtn.addEventListener('click', () => {
+    pushHistory();
+    const prev = points[points.length - 1] || {};
+    const prevX = evalRule(prev[xKey] ?? prev.s ?? prev.x ?? 10, scope, 10);
+    const prevY = evalRule(prev[yKey] ?? prev.d ?? prev.y ?? 10, scope, 10);
+    points.push({
+      [xKey]: { mode: 'fixed', value: round3(prevX + 10) },
+      [yKey]: { mode: 'fixed', value: round3(prevY) },
+      rRule: { mode: 'fixed', value: 0 }
+    });
+    renderRightInspector();
+    refreshOutputsOnly();
+  });
+  head.appendChild(addBtn);
+  container.appendChild(head);
+
+  const list = document.createElement('div');
+  list.className = 'sub-step-list';
+
+  points.forEach((pt, pIdx) => {
+    const card = document.createElement('div');
+    card.className = 'sub-step-item';
+    const top = document.createElement('div');
+    top.className = 'step-summary';
+    top.innerHTML = `<span class="c-sec-title">${escHtml(t('st.pts.item', { idx: pIdx + 1 }))}</span>`;
+    const acts = document.createElement('div');
+    acts.style.display = 'flex';
+    acts.style.gap = '2px';
+
+    const upB = document.createElement('button');
+    upB.type = 'button';
+    upB.className = 'st-icon-btn';
+    upB.style.minInlineSize = '20px';
+    upB.style.minBlockSize = '20px';
+    upB.style.padding = '0';
+    upB.setAttribute('aria-disabled', String(pIdx === 0));
+    upB.innerHTML = STUDIO_ICONS.moveUp;
+    upB.addEventListener('click', () => {
+      if (pIdx === 0) return;
+      pushHistory();
+      [points[pIdx - 1], points[pIdx]] = [points[pIdx], points[pIdx - 1]];
+      renderRightInspector();
+      refreshOutputsOnly();
+    });
+
+    const delB = document.createElement('button');
+    delB.type = 'button';
+    delB.className = 'st-icon-btn';
+    delB.style.minInlineSize = '20px';
+    delB.style.minBlockSize = '20px';
+    delB.style.padding = '0';
+    delB.setAttribute('aria-disabled', String(points.length <= 2));
+    delB.innerHTML = STUDIO_ICONS.trash;
+    delB.addEventListener('click', () => {
+      if (points.length <= 2) return;
+      pushHistory();
+      points.splice(pIdx, 1);
+      renderRightInspector();
+      refreshOutputsOnly();
+    });
+
+    acts.appendChild(upB);
+    acts.appendChild(delB);
+    top.appendChild(acts);
+    card.appendChild(top);
+
+    const pBody = document.createElement('div');
+    pBody.className = 'sub-step-body';
+    const rawXFallback = xKey === 'sRule' ? pt.s : pt.x;
+    const rawYFallback = yKey === 'dRule' ? pt.d : pt.y;
+    pBody.appendChild(createSmartRuleRow({ label: xLabel, getRule: () => pt[xKey] ?? rawXFallback ?? 0, setRule: r => { pt[xKey] = r; }, scope, extraVars }));
+    pBody.appendChild(createSmartRuleRow({ label: yLabel, getRule: () => pt[yKey] ?? rawYFallback ?? 0, setRule: r => { pt[yKey] = r; }, scope, extraVars }));
+    pBody.appendChild(createSmartRuleRow({ label: t('st.pts.radius'), getRule: () => pt.rRule ?? pt.r ?? 0, setRule: r => { pt.rRule = r; }, scope, extraVars }));
+    card.appendChild(pBody);
+    list.appendChild(card);
+  });
+
+  container.appendChild(list);
+}
+
 // ---------- Right Contextual Inspector ----------
-function renderEdgeFoldSubTab(body, att, scope) {
+function renderEdgeFoldSubTab(body, att, scope, getEdgeScope = () => scope) {
   const card = document.createElement('div');
   card.className = 'c-sec';
   const chkBase = nextUid('flap-base-crease');
   card.innerHTML = `
     <label class="c-check-row" for="${chkBase}">
       <input type="checkbox" class="st-check" id="${chkBase}" ${att.hasCrease !== false ? 'checked' : ''}>
-      <span>Garis Lipat Merah Pangkal Sisi</span>
+      <span>${escHtml(t('st.ef.baseFold'))}</span>
     </label>
   `;
   card.querySelector(`#${chkBase}`).addEventListener('change', (e) => {
@@ -2691,7 +3901,7 @@ function renderEdgeFoldSubTab(body, att, scope) {
   if (att.hasCrease !== false) {
     card.appendChild(
       createSmartRuleRow({
-        label: 'Lengkungan (+ / −)',
+        label: t('st.ef.curve'),
         getRule: () => att.creaseBulgeRule ?? 0,
         setRule: r => { att.creaseBulgeRule = r; },
         scope,
@@ -2700,7 +3910,7 @@ function renderEdgeFoldSubTab(body, att, scope) {
     );
     card.appendChild(
       createSmartRuleRow({
-        label: 'Mundur Awal',
+        label: t('st.ef.startInset'),
         getRule: () => att.creaseStartInset ?? 0,
         setRule: r => { att.creaseStartInset = r; },
         scope,
@@ -2709,7 +3919,7 @@ function renderEdgeFoldSubTab(body, att, scope) {
     );
     card.appendChild(
       createSmartRuleRow({
-        label: 'Mundur Akhir',
+        label: t('st.ef.endInset'),
         getRule: () => att.creaseEndInset ?? 0,
         setRule: r => { att.creaseEndInset = r; },
         scope,
@@ -2721,63 +3931,133 @@ function renderEdgeFoldSubTab(body, att, scope) {
 
   if (!Array.isArray(att.extraFolds)) att.extraFolds = [];
   const headBar = document.createElement('div');
-  headBar.className = 'c-sec-head';
-  headBar.innerHTML = `<span class="c-sec-title">Garis Tambahan Flap (${att.extraFolds.length})</span>`;
+  headBar.className = 'c-sec';
+  headBar.innerHTML = `<div class="c-sec-head"><span class="c-sec-title">${escHtml(t('st.ef.head', { count: att.extraFolds.length }))}</span></div>`;
 
-  const btnGroup = document.createElement('div');
-  btnGroup.style.display = 'flex';
-  btnGroup.style.gap = '4px';
+  const btnGrid = document.createElement('div');
+  btnGrid.className = 'ef-add-grid';
 
-  const btnAcross = document.createElement('button');
-  btnAcross.type = 'button';
-  btnAcross.className = 'st-icon-btn st-icon-btn--outlined';
-  btnAcross.style.minBlockSize = '24px';
-  btnAcross.textContent = '+ Melintang';
-  btnAcross.addEventListener('click', () => {
+  const addExtraFoldItem = (obj) => {
     pushHistory();
-    att.extraFolds.push({
-      kind: 'across',
-      layer: 'fold',
-      dRule: { mode: 'fixed', value: 15 },
-      startInsetRule: { mode: 'fixed', value: 0 },
-      endInsetRule: { mode: 'fixed', value: 0 },
-      bulgeRule: { mode: 'fixed', value: 0 }
-    });
+    att.extraFolds.push(obj);
     expandedExtraFoldIdx = att.extraFolds.length - 1;
     renderRightInspector();
     refreshOutputsOnly();
+  };
+
+  [
+    {
+      label: t('st.ef.addPath'),
+      make: () => ({
+        kind: 'path',
+        layer: 'cut',
+        mirror: false,
+        close: false,
+        startSRule: { mode: 'fixed', value: 15 },
+        startDRule: { mode: 'fixed', value: 25 },
+        startRadiusRule: { mode: 'fixed', value: 0 },
+        segments: [
+          { kind: 'dir', dir: 'in', length: { mode: 'fixed', value: 12 }, radius: { mode: 'fixed', value: 4 }, bulge: { mode: 'fixed', value: 0 } },
+          { kind: 'dir', dir: 'forward', length: { mode: 'fixed', value: 20 }, radius: { mode: 'fixed', value: 4 }, bulge: { mode: 'fixed', value: 0 } },
+          { kind: 'dir', dir: 'out', length: { mode: 'fixed', value: 12 }, radius: { mode: 'fixed', value: 0 }, bulge: { mode: 'fixed', value: 0 } }
+        ]
+      })
+    },
+    {
+      label: t('st.ef.addSeg'),
+      make: () => ({
+        kind: 'segment',
+        segMode: 'angle',
+        layer: 'fold',
+        mirror: false,
+        s1Rule: { mode: 'fixed', value: 0 },
+        d1Rule: { mode: 'fixed', value: 0 },
+        lengthRule: { mode: 'fixed', value: 25 },
+        angleRule: { mode: 'fixed', value: 45 },
+        bulgeRule: { mode: 'fixed', value: 0 }
+      })
+    },
+    {
+      label: t('st.ef.addAcross'),
+      make: () => ({
+        kind: 'across',
+        layer: 'fold',
+        dRule: { mode: 'fixed', value: 15 },
+        startInsetRule: { mode: 'fixed', value: 0 },
+        endInsetRule: { mode: 'fixed', value: 0 },
+        bulgeRule: { mode: 'fixed', value: 0 }
+      })
+    },
+    {
+      label: t('st.ef.addHook'),
+      make: () => ({
+        kind: 'hook_tab',
+        layer: 'cut',
+        mirror: false,
+        pointDir: 'in',
+        sRule: { mode: 'fixed', value: 15 },
+        dRule: { mode: 'formula', expr: 'max(10, H - 13)', minExpr: '', maxExpr: '' },
+        widthRule: { mode: 'fixed', value: 24 },
+        depthRule: { mode: 'fixed', value: 22 },
+        bevelRule: { mode: 'fixed', value: 2 },
+        radiusRule: { mode: 'fixed', value: 7.5 }
+      })
+    },
+    {
+      label: t('st.ef.addSlot'),
+      make: () => ({
+        kind: 'lock_slot',
+        layer: 'cut',
+        mirror: false,
+        bulgeDir: 'back',
+        sRule: { mode: 'fixed', value: 18 },
+        dRule: { mode: 'fixed', value: 15 },
+        spanRule: { mode: 'fixed', value: 25 },
+        depthRule: { mode: 'fixed', value: 3 },
+        bevelRule: { mode: 'fixed', value: 3 },
+        radiusRule: { mode: 'fixed', value: 2 }
+      })
+    },
+    {
+      label: t('st.ef.addUCut'),
+      make: () => ({
+        kind: 'u_cut',
+        layer: 'cut',
+        mirror: false,
+        pointDir: 'in',
+        sRule: { mode: 'formula', expr: '0.5 * edgeLen', minExpr: '', maxExpr: '' },
+        dRule: { mode: 'fixed', value: 20 },
+        widthRule: { mode: 'fixed', value: 22 },
+        depthRule: { mode: 'fixed', value: 14 },
+        radiusRule: { mode: 'fixed', value: 11 }
+      })
+    }
+  ].forEach(preset => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'st-icon-btn st-icon-btn--outlined';
+    b.style.minBlockSize = '24px';
+    b.textContent = preset.label;
+    b.addEventListener('click', () => addExtraFoldItem(preset.make()));
+    btnGrid.appendChild(b);
   });
 
-  const btnDiag = document.createElement('button');
-  btnDiag.type = 'button';
-  btnDiag.className = 'st-icon-btn st-icon-btn--outlined';
-  btnDiag.style.minBlockSize = '24px';
-  btnDiag.textContent = '+ Miring';
-  btnDiag.addEventListener('click', () => {
-    pushHistory();
-    att.extraFolds.push({
-      kind: 'segment',
-      segMode: 'angle',
-      layer: 'fold',
-      mirror: false,
-      s1Rule: { mode: 'fixed', value: 0 },
-      d1Rule: { mode: 'fixed', value: 0 },
-      lengthRule: { mode: 'fixed', value: 25 },
-      angleRule: { mode: 'fixed', value: 45 },
-      bulgeRule: { mode: 'fixed', value: 0 }
-    });
-    expandedExtraFoldIdx = att.extraFolds.length - 1;
-    renderRightInspector();
-    refreshOutputsOnly();
-  });
-
-  btnGroup.appendChild(btnAcross);
-  btnGroup.appendChild(btnDiag);
-  headBar.appendChild(btnGroup);
+  headBar.appendChild(btnGrid);
   body.appendChild(headBar);
+
+  const EF_KIND_LABELS = {
+    across: t('st.ef.kindAcross'),
+    segment: t('st.ef.kindSeg'),
+    path: t('st.ef.kindPath'),
+    polyline: t('st.ef.kindPoly'),
+    hook_tab: t('st.ef.kindHook'),
+    lock_slot: t('st.ef.kindSlot'),
+    u_cut: t('st.ef.kindUCut')
+  };
 
   att.extraFolds.forEach((ef, idx) => {
     const isOpen = expandedExtraFoldIdx === idx;
+    const efKind = ef.kind || 'across';
     const item = document.createElement('div');
     item.className = `step-item ${isOpen ? 'is-open' : ''}`;
 
@@ -2786,9 +4066,10 @@ function renderEdgeFoldSubTab(body, att, scope) {
     const sumBtn = document.createElement('button');
     sumBtn.type = 'button';
     sumBtn.className = 'step-summary-btn';
-    const kindLabel = (ef.kind || 'across') === 'across' ? 'Melintang' : 'Miring';
-    const layerLabel = ef.layer === 'cut' ? 'Potong' : 'Lipat';
-    sumBtn.textContent = `#${idx + 1} ${kindLabel} · ${layerLabel}`;
+    const kindLabel = EF_KIND_LABELS[efKind] || efKind;
+    const layerLabel = ef.layer === 'cut' ? (getLang() === 'id' ? 'Potong' : 'Cut') : (getLang() === 'id' ? 'Lipat' : 'Fold');
+    const condBadge = String(ef.enabledWhen || '').trim() ? ' [IF]' : '';
+    sumBtn.textContent = `#${idx + 1} ${kindLabel} · ${layerLabel}${condBadge}`;
     sumBtn.addEventListener('click', () => {
       expandedExtraFoldIdx = isOpen ? -1 : idx;
       renderRightInspector();
@@ -2800,7 +4081,7 @@ function renderEdgeFoldSubTab(body, att, scope) {
     delB.style.minInlineSize = '22px';
     delB.style.minBlockSize = '22px';
     delB.style.padding = '0';
-    delB.setAttribute('aria-label', `Hapus garis flap #${idx + 1}`);
+    delB.setAttribute('aria-label', t('st.ef.delAria', { idx: idx + 1 }));
     delB.innerHTML = STUDIO_ICONS.trash;
     delB.addEventListener('click', () => {
       pushHistory();
@@ -2825,18 +4106,39 @@ function renderEdgeFoldSubTab(body, att, scope) {
       topGrid.style.gridTemplateColumns = '1fr 1fr';
       topGrid.style.gap = '4px';
       topGrid.innerHTML = `
-        <select id="${kId}" class="c-select" aria-label="Bentuk garis">
-          <option value="across" ${(ef.kind || 'across') === 'across' ? 'selected' : ''}>Melintang</option>
-          <option value="segment" ${ef.kind === 'segment' ? 'selected' : ''}>Bebas / Miring</option>
+        <select id="${kId}" class="c-select" aria-label="Shape">
+          <option value="across" ${efKind === 'across' ? 'selected' : ''}>${escHtml(t('st.ef.kindAcross'))}</option>
+          <option value="segment" ${efKind === 'segment' ? 'selected' : ''}>${escHtml(t('st.ef.kindSeg'))}</option>
+          <option value="path" ${efKind === 'path' ? 'selected' : ''}>${escHtml(t('st.ef.kindPath'))}</option>
+          <option value="polyline" ${efKind === 'polyline' ? 'selected' : ''}>${escHtml(t('st.ef.kindPoly'))}</option>
+          <option value="hook_tab" ${efKind === 'hook_tab' ? 'selected' : ''}>${escHtml(t('st.ef.kindHook'))}</option>
+          <option value="lock_slot" ${efKind === 'lock_slot' ? 'selected' : ''}>${escHtml(t('st.ef.kindSlot'))}</option>
+          <option value="u_cut" ${efKind === 'u_cut' ? 'selected' : ''}>${escHtml(t('st.ef.kindUCut'))}</option>
         </select>
-        <select id="${lId}" class="c-select" aria-label="Jenis pisau">
-          <option value="fold" ${ef.layer !== 'cut' ? 'selected' : ''}>Lipat (Merah)</option>
-          <option value="cut" ${ef.layer === 'cut' ? 'selected' : ''}>Potong (Biru)</option>
+        <select id="${lId}" class="c-select" aria-label="Layer">
+          <option value="fold" ${ef.layer !== 'cut' ? 'selected' : ''}>${escHtml(t('st.ef.layerFold'))}</option>
+          <option value="cut" ${ef.layer === 'cut' ? 'selected' : ''}>${escHtml(t('st.ef.layerCut'))}</option>
         </select>
       `;
       topGrid.querySelector(`#${kId}`).addEventListener('change', (e) => {
         pushHistory();
-        ef.kind = e.target.value;
+        const nk = e.target.value;
+        ef.kind = nk;
+        if (nk === 'path' && !Array.isArray(ef.segments)) {
+          ef.startSRule = ef.startSRule ?? { mode: 'fixed', value: 15 };
+          ef.startDRule = ef.startDRule ?? { mode: 'fixed', value: 25 };
+          ef.segments = [
+            { kind: 'dir', dir: 'in', length: { mode: 'fixed', value: 12 }, radius: { mode: 'fixed', value: 4 }, bulge: { mode: 'fixed', value: 0 } },
+            { kind: 'dir', dir: 'forward', length: { mode: 'fixed', value: 20 }, radius: { mode: 'fixed', value: 4 }, bulge: { mode: 'fixed', value: 0 } },
+            { kind: 'dir', dir: 'out', length: { mode: 'fixed', value: 12 }, radius: { mode: 'fixed', value: 0 }, bulge: { mode: 'fixed', value: 0 } }
+          ];
+        } else if (nk === 'polyline' && !Array.isArray(ef.points)) {
+          ef.points = [
+            { sRule: { mode: 'fixed', value: 15 }, dRule: { mode: 'fixed', value: 15 }, rRule: { mode: 'fixed', value: 0 } },
+            { sRule: { mode: 'fixed', value: 35 }, dRule: { mode: 'fixed', value: 15 }, rRule: { mode: 'fixed', value: 4 } },
+            { sRule: { mode: 'fixed', value: 35 }, dRule: { mode: 'fixed', value: 30 }, rRule: { mode: 'fixed', value: 0 } }
+          ];
+        }
         renderRightInspector();
         refreshOutputsOnly();
       });
@@ -2848,11 +4150,12 @@ function renderEdgeFoldSubTab(body, att, scope) {
       });
       sBody.appendChild(topGrid);
 
-      if ((ef.kind || 'across') === 'across') {
-        sBody.appendChild(createSmartRuleRow({ label: 'Jarak Keluar', getRule: () => ef.dRule ?? 15, setRule: r => { ef.dRule = r; }, scope, extraVars: ['edgeLen'] }));
-        sBody.appendChild(createSmartRuleRow({ label: 'Mundur Awal', getRule: () => ef.startInsetRule ?? 0, setRule: r => { ef.startInsetRule = r; }, scope, extraVars: ['edgeLen'] }));
-        sBody.appendChild(createSmartRuleRow({ label: 'Mundur Akhir', getRule: () => ef.endInsetRule ?? 0, setRule: r => { ef.endInsetRule = r; }, scope, extraVars: ['edgeLen'] }));
-      } else {
+      if (efKind === 'across') {
+        sBody.appendChild(createSmartRuleRow({ label: t('st.ef.outDist'), getRule: () => ef.dRule ?? 15, setRule: r => { ef.dRule = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.ef.startInset'), getRule: () => ef.startInsetRule ?? 0, setRule: r => { ef.startInsetRule = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.ef.endInset'), getRule: () => ef.endInsetRule ?? 0, setRule: r => { ef.endInsetRule = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.bulge'), getRule: () => ef.bulgeRule ?? 0, setRule: r => { ef.bulgeRule = r; }, scope, extraVars: ['edgeLen'] }));
+      } else if (efKind === 'segment') {
         const mirId = nextUid('ef-mir');
         const smId = nextUid('ef-sm');
         const optRow = document.createElement('div');
@@ -2861,13 +4164,13 @@ function renderEdgeFoldSubTab(body, att, scope) {
         optRow.style.justifyContent = 'space-between';
         optRow.style.gap = '6px';
         optRow.innerHTML = `
-          <select id="${smId}" class="c-select" style="flex:1;" aria-label="Mode ujung">
-            <option value="angle" ${ef.segMode !== 'points' ? 'selected' : ''}>Panjang + Sudut</option>
-            <option value="points" ${ef.segMode === 'points' ? 'selected' : ''}>Titik (s2, d2)</option>
+          <select id="${smId}" class="c-select" style="flex:1;" aria-label="Mode">
+            <option value="angle" ${ef.segMode !== 'points' ? 'selected' : ''}>${escHtml(t('st.ef.segModeAngle'))}</option>
+            <option value="points" ${ef.segMode === 'points' ? 'selected' : ''}>${escHtml(t('st.ef.segModePoints'))}</option>
           </select>
           <label class="c-check-row" for="${mirId}">
             <input type="checkbox" class="st-check" id="${mirId}" ${ef.mirror ? 'checked' : ''}>
-            <span>Mirror</span>
+            <span>${escHtml(t('st.common.mirror'))}</span>
           </label>
         `;
         optRow.querySelector(`#${smId}`).addEventListener('change', (e) => {
@@ -2883,18 +4186,167 @@ function renderEdgeFoldSubTab(body, att, scope) {
         });
         sBody.appendChild(optRow);
 
-        sBody.appendChild(createSmartRuleRow({ label: 'Mulai s1', getRule: () => ef.s1Rule ?? 0, setRule: r => { ef.s1Rule = r; }, scope, extraVars: ['edgeLen'] }));
-        sBody.appendChild(createSmartRuleRow({ label: 'Mulai d1', getRule: () => ef.d1Rule ?? 0, setRule: r => { ef.d1Rule = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.ef.s1'), getRule: () => ef.s1Rule ?? 0, setRule: r => { ef.s1Rule = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.ef.d1'), getRule: () => ef.d1Rule ?? 0, setRule: r => { ef.d1Rule = r; }, scope, extraVars: ['edgeLen'] }));
         if (ef.segMode === 'points') {
-          sBody.appendChild(createSmartRuleRow({ label: 'Tujuan s2', getRule: () => ef.s2Rule ?? 'edgeLen', setRule: r => { ef.s2Rule = r; }, scope, extraVars: ['edgeLen'] }));
-          sBody.appendChild(createSmartRuleRow({ label: 'Tujuan d2', getRule: () => ef.d2Rule ?? 20, setRule: r => { ef.d2Rule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.s2'), getRule: () => ef.s2Rule ?? 'edgeLen', setRule: r => { ef.s2Rule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.d2'), getRule: () => ef.d2Rule ?? 20, setRule: r => { ef.d2Rule = r; }, scope, extraVars: ['edgeLen'] }));
         } else {
-          sBody.appendChild(createSmartRuleRow({ label: 'Panjang', getRule: () => ef.lengthRule ?? 20, setRule: r => { ef.lengthRule = r; }, scope, extraVars: ['edgeLen'] }));
-          sBody.appendChild(createSmartRuleRow({ label: 'Sudut', getRule: () => ef.angleRule ?? 45, setRule: r => { ef.angleRule = r; }, scope, extraVars: ['edgeLen'], unit: '°' }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.step.length'), getRule: () => ef.lengthRule ?? 20, setRule: r => { ef.lengthRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.step.angle'), getRule: () => ef.angleRule ?? 45, setRule: r => { ef.angleRule = r; }, scope, extraVars: ['edgeLen'], unit: '°' }));
         }
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.bulge'), getRule: () => ef.bulgeRule ?? 0, setRule: r => { ef.bulgeRule = r; }, scope, extraVars: ['edgeLen'] }));
+      } else if (efKind === 'path') {
+        const clsId = nextUid('ef-cls');
+        const mirId = nextUid('ef-mir');
+        const chkRow = document.createElement('div');
+        chkRow.style.display = 'flex';
+        chkRow.style.gap = '12px';
+        chkRow.innerHTML = `
+          <label class="c-check-row" for="${clsId}">
+            <input type="checkbox" class="st-check" id="${clsId}" ${ef.close ? 'checked' : ''}>
+            <span>${escHtml(t('st.common.closePath'))}</span>
+          </label>
+          <label class="c-check-row" for="${mirId}">
+            <input type="checkbox" class="st-check" id="${mirId}" ${ef.mirror ? 'checked' : ''}>
+            <span>${escHtml(t('st.common.mirror'))}</span>
+          </label>
+        `;
+        chkRow.querySelector(`#${clsId}`).addEventListener('change', (e) => { pushHistory(); ef.close = e.target.checked; refreshOutputsOnly(); });
+        chkRow.querySelector(`#${mirId}`).addEventListener('change', (e) => { pushHistory(); ef.mirror = e.target.checked; refreshOutputsOnly(); });
+        sBody.appendChild(chkRow);
+        sBody.appendChild(createSmartRuleRow({ label: t('st.ef.startS'), getRule: () => ef.startSRule ?? 15, setRule: r => { ef.startSRule = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.ef.startD'), getRule: () => ef.startDRule ?? 15, setRule: r => { ef.startDRule = r; }, scope, extraVars: ['edgeLen'] }));
+        if (ef.close) {
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.startR'), getRule: () => ef.startRadiusRule ?? 0, setRule: r => { ef.startRadiusRule = r; }, scope, extraVars: ['edgeLen'] }));
+        }
+        if (!Array.isArray(ef.segments)) ef.segments = [];
+        renderCustomPathStepsEditor({
+          container: sBody,
+          segments: ef.segments,
+          scope,
+          extraVars: ['edgeLen'],
+          allowAnchor: true,
+          axisBUp: true,
+          keyPrefix: `ef:${idx}`
+        });
+      } else if (efKind === 'polyline') {
+        const clsId = nextUid('ef-pcls');
+        const mirId = nextUid('ef-pmir');
+        const chkRow = document.createElement('div');
+        chkRow.style.display = 'flex';
+        chkRow.style.gap = '12px';
+        chkRow.innerHTML = `
+          <label class="c-check-row" for="${clsId}">
+            <input type="checkbox" class="st-check" id="${clsId}" ${ef.close ? 'checked' : ''}>
+            <span>${escHtml(t('st.common.closePath'))}</span>
+          </label>
+          <label class="c-check-row" for="${mirId}">
+            <input type="checkbox" class="st-check" id="${mirId}" ${ef.mirror ? 'checked' : ''}>
+            <span>${escHtml(t('st.common.mirror'))}</span>
+          </label>
+        `;
+        chkRow.querySelector(`#${clsId}`).addEventListener('change', (e) => { pushHistory(); ef.close = e.target.checked; refreshOutputsOnly(); });
+        chkRow.querySelector(`#${mirId}`).addEventListener('change', (e) => { pushHistory(); ef.mirror = e.target.checked; refreshOutputsOnly(); });
+        sBody.appendChild(chkRow);
+        if (!Array.isArray(ef.points)) ef.points = [];
+        renderPolylinePointsEditor({
+          container: sBody,
+          points: ef.points,
+          scope,
+          extraVars: ['edgeLen'],
+          xKey: 'sRule',
+          yKey: 'dRule',
+          xLabel: 'Pos s',
+          yLabel: 'Dist d'
+        });
+      } else if (efKind === 'hook_tab' || efKind === 'lock_slot' || efKind === 'u_cut') {
+        const dirId = nextUid('ef-pd');
+        const mirId = nextUid('ef-pm');
+        const optRow = document.createElement('div');
+        optRow.style.display = 'flex';
+        optRow.style.alignItems = 'center';
+        optRow.style.justifyContent = 'space-between';
+        optRow.style.gap = '6px';
+        if (efKind === 'lock_slot') {
+          optRow.innerHTML = `
+            <select id="${dirId}" class="c-select" style="flex:1;" aria-label="Slot direction">
+              <option value="back" ${ef.bulgeDir !== 'forward' ? 'selected' : ''}>${escHtml(t('st.ef.bulgeLeft'))}</option>
+              <option value="forward" ${ef.bulgeDir === 'forward' ? 'selected' : ''}>${escHtml(t('st.ef.bulgeRight'))}</option>
+            </select>
+            <label class="c-check-row" for="${mirId}">
+              <input type="checkbox" class="st-check" id="${mirId}" ${ef.mirror ? 'checked' : ''}>
+              <span>${escHtml(t('st.common.mirror'))}</span>
+            </label>
+          `;
+          optRow.querySelector(`#${dirId}`).addEventListener('change', (e) => { pushHistory(); ef.bulgeDir = e.target.value; refreshOutputsOnly(); });
+        } else {
+          optRow.innerHTML = `
+            <select id="${dirId}" class="c-select" style="flex:1;" aria-label="Cut direction">
+              <option value="in" ${ef.pointDir !== 'out' ? 'selected' : ''}>${escHtml(t('st.ef.dirIn'))}</option>
+              <option value="out" ${ef.pointDir === 'out' ? 'selected' : ''}>${escHtml(t('st.ef.dirOut'))}</option>
+            </select>
+            <label class="c-check-row" for="${mirId}">
+              <input type="checkbox" class="st-check" id="${mirId}" ${ef.mirror ? 'checked' : ''}>
+              <span>${escHtml(t('st.common.mirror'))}</span>
+            </label>
+          `;
+          optRow.querySelector(`#${dirId}`).addEventListener('change', (e) => { pushHistory(); ef.pointDir = e.target.value; refreshOutputsOnly(); });
+        }
+        optRow.querySelector(`#${mirId}`).addEventListener('change', (e) => { pushHistory(); ef.mirror = e.target.checked; refreshOutputsOnly(); });
+        sBody.appendChild(optRow);
+
+        if (efKind === 'hook_tab') {
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.startS'), getRule: () => ef.sRule ?? 15, setRule: r => { ef.sRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.baseD'), getRule: () => ef.dRule ?? 30, setRule: r => { ef.dRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.hookW'), getRule: () => ef.widthRule ?? 20, setRule: r => { ef.widthRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.hookD'), getRule: () => ef.depthRule ?? 22, setRule: r => { ef.depthRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.bevel45'), getRule: () => ef.bevelRule ?? 2, setRule: r => { ef.bevelRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.headR'), getRule: () => ef.radiusRule ?? 7.5, setRule: r => { ef.radiusRule = r; }, scope, extraVars: ['edgeLen'] }));
+        } else if (efKind === 'lock_slot') {
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.slotS'), getRule: () => ef.sRule ?? 18, setRule: r => { ef.sRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.slotStartD'), getRule: () => ef.dRule ?? 15, setRule: r => { ef.dRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.slotLen'), getRule: () => ef.spanRule ?? 25, setRule: r => { ef.spanRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.slotD'), getRule: () => ef.depthRule ?? 3, setRule: r => { ef.depthRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.mouthBevel'), getRule: () => ef.bevelRule ?? 3, setRule: r => { ef.bevelRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.cornerR'), getRule: () => ef.radiusRule ?? 2, setRule: r => { ef.radiusRule = r; }, scope, extraVars: ['edgeLen'] }));
+        } else {
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.centerS'), getRule: () => ef.sRule ?? '0.5 * edgeLen', setRule: r => { ef.sRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.baseD'), getRule: () => ef.dRule ?? 20, setRule: r => { ef.dRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.uW'), getRule: () => ef.widthRule ?? 22, setRule: r => { ef.widthRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.uD'), getRule: () => ef.depthRule ?? 14, setRule: r => { ef.depthRule = r; }, scope, extraVars: ['edgeLen'] }));
+          sBody.appendChild(createSmartRuleRow({ label: t('st.ef.uR'), getRule: () => ef.radiusRule ?? 11, setRule: r => { ef.radiusRule = r; }, scope, extraVars: ['edgeLen'] }));
+        }
+
+        const convBtn = document.createElement('button');
+        convBtn.type = 'button';
+        convBtn.className = 'st-icon-btn st-icon-btn--outlined';
+        convBtn.textContent = t('st.ef.convertCustom');
+        convBtn.addEventListener('click', () => {
+          pushHistory();
+          att.extraFolds[idx] = convertExtraFoldPresetToPath(ef);
+          expandedPathStepKey = `ef:${idx}:0`;
+          renderRightInspector();
+          refreshOutputsOnly();
+        });
+        sBody.appendChild(convBtn);
       }
 
-      sBody.appendChild(createSmartRuleRow({ label: 'Lengkungan', getRule: () => ef.bulgeRule ?? 0, setRule: r => { ef.bulgeRule = r; }, scope, extraVars: ['edgeLen'] }));
+      sBody.appendChild(createConditionRow({
+        label: t('st.common.activeIf'),
+        getCond: () => ef.enabledWhen || '',
+        setCond: v => {
+          if (v) ef.enabledWhen = v;
+          else delete ef.enabledWhen;
+        },
+        getScope: getEdgeScope,
+        extraVars: ['edgeLen'],
+        placeholder: getLang() === 'id' ? 'opsional, mis. edgeLen >= 100' : 'optional, e.g. edgeLen >= 100',
+        onAfterChange: () => {
+          const condTag = String(ef.enabledWhen || '').trim() ? ' [IF]' : '';
+          sumBtn.textContent = `#${idx + 1} ${kindLabel} · ${layerLabel}${condBadge || condTag}`;
+        }
+      }));
       item.appendChild(sBody);
     }
 
@@ -2906,39 +4358,164 @@ function describeCustomStepSummary(seg, idx, scope) {
   const kind = seg.kind || 'dir';
   const rVal = round3(evalRule(seg.radius ?? 0, scope, 0));
   const rTxt = rVal > 0 ? ` · r${rVal}` : '';
+  const ifTxt = String(seg.enabledWhen || '').trim() ? ' [IF]' : '';
   if (kind === 'dir') {
     const dirChar = { out: '↑', forward: '→', in: '↓', back: '←' }[seg.dir || 'out'] || '↑';
     const lenVal = round3(evalRule(seg.length ?? 20, scope, 20));
-    return `#${idx + 1} ${dirChar} ${lenVal}${rTxt}`;
+    return `#${idx + 1} ${dirChar} ${lenVal}${rTxt}${ifTxt}`;
   }
   if (kind === 'angle') {
     const angVal = round3(evalRule(seg.angle ?? 15, scope, 15));
     const spanVal = round3(evalRule(seg.span ?? seg.length ?? 20, scope, 20));
-    return `#${idx + 1} ↗ ${angVal}° · ${spanVal}${rTxt}`;
+    return `#${idx + 1} ↗ ${angVal}° · ${spanVal}${rTxt}${ifTxt}`;
   }
   if (kind === 'delta') {
     const dsVal = round3(evalRule(seg.ds ?? 0, scope, 0));
     const ddVal = round3(evalRule(seg.dd ?? 0, scope, 0));
-    return `#${idx + 1} Δ(${dsVal}, ${ddVal})${rTxt}`;
+    return `#${idx + 1} Δ(${dsVal}, ${ddVal})${rTxt}${ifTxt}`;
   }
-  return `#${idx + 1} Patokan ${seg.anchorRef || 'end'}${rTxt}`;
+  return `#${idx + 1} Patokan ${seg.anchorRef || 'end'}${rTxt}${ifTxt}`;
 }
 
-function renderPanelShapeControls(body, node, scope) {
+function migrateShapeSlots(node, prevShape, nextShape, role) {
+  if (!node || prevShape === nextShape) return { moved: 0, orphaned: 0 };
+
+  const getBaseSideMap = (shape, nSides) => {
+    if (shape === 'rect' || shape === 'trapezoid') {
+      return { top: 'top', right: 'right', bottom: 'bottom', left: 'left' };
+    }
+    const n = shape === 'hexagon' ? 6 : (shape === 'octagon' ? 8 : clamp(Math.round(Number(nSides) || 6), 3, 12));
+    if (n === 6) return { top: 'e0', right: 'e1', bottom: 'e3', left: 'e5' };
+    if (n === 8) return { top: 'e0', right: 'e2', bottom: 'e4', left: 'e6' };
+    if (n === 4) return { top: 'e0', right: 'e1', bottom: 'e2', left: 'e3' };
+    if (n === 3) return { top: 'e0', right: 'e1', left: 'e2' };
+    const used = new Set();
+    const map = {};
+    const anchors = [
+      ['top', 0],
+      ['right', Math.round(n / 4)],
+      ['bottom', Math.round(n / 2)],
+      ['left', Math.round((3 * n) / 4)]
+    ];
+    for (const [k, rawIdx] of anchors) {
+      const idx = rawIdx % n;
+      if (!used.has(idx)) {
+        used.add(idx);
+        map[k] = `e${idx}`;
+      }
+    }
+    return map;
+  };
+
+  const getChildSideMap = (shape) => {
+    if (shape === 'hexagon') return { left: 'e0', outer: 'e2', right: 'e4' };
+    if (shape === 'octagon') return { left: 'e0', outer: 'e3', right: 'e6' };
+    if (shape === 'triangle') return { left: 'left', right: 'right' };
+    return { left: 'left', outer: 'outer', right: 'right' };
+  };
+
+  const getStripSideMap = (shape) => {
+    if (shape === 'hexagon') return { top: 'top_l', bottom: 'bot_l' };
+    if (shape === 'octagon') return { top: 'top', bottom: 'bottom' };
+    if (shape === 'triangle') return { bottom: 'bottom' };
+    return { top: 'top', bottom: 'bottom' };
+  };
+
+  const validKeysFor = (shape, nSides) => {
+    if (role === 'base') {
+      if (shape === 'rect' || shape === 'trapezoid') return new Set(['top', 'right', 'bottom', 'left']);
+      const n = shape === 'hexagon' ? 6 : (shape === 'octagon' ? 8 : clamp(Math.round(Number(nSides) || 6), 3, 12));
+      return new Set(Array.from({ length: n }, (_, i) => `e${i}`));
+    }
+    if (role === 'child') {
+      if (shape === 'hexagon') return new Set(['e0', 'e1', 'e2', 'e3', 'e4']);
+      if (shape === 'octagon') return new Set(['e0', 'e1', 'e2', 'e3', 'e4', 'e5', 'e6']);
+      if (shape === 'triangle') return new Set(['left', 'right']);
+      return new Set(['left', 'outer', 'right']);
+    }
+    if (shape === 'hexagon') return new Set(['left', 'right', 'top_l', 'top_r', 'bot_r', 'bot_l']);
+    if (shape === 'octagon') return new Set(['left', 'right', 'top_l', 'top', 'top_r', 'bot_r', 'bottom', 'bot_l']);
+    if (shape === 'triangle') return new Set(['left', 'right', 'bottom']);
+    return new Set(['left', 'right', 'top', 'bottom']);
+  };
+
+  const mapFor = (shape) => {
+    if (role === 'base') return getBaseSideMap(shape, node.sides);
+    if (role === 'child') return getChildSideMap(shape);
+    return getStripSideMap(shape);
+  };
+
+  const fromMap = mapFor(prevShape);
+  const toMap = mapFor(nextShape);
+  const pairs = [];
+  for (const canonical of Object.keys(fromMap)) {
+    const f = fromMap[canonical];
+    const tKey = toMap[canonical];
+    if (f && tKey && f !== tKey) pairs.push([f, tKey]);
+  }
+
+  const isPopulatedEdge = (val) => val && typeof val === 'object' && val.type && val.type !== 'none';
+  const isPopulatedChild = (val) => val && typeof val === 'object' && val.enabled !== false;
+
+  const dicts = role === 'base'
+    ? [
+        [node.edges, isPopulatedEdge],
+        [node.children, isPopulatedChild],
+        [blueprint.walls, isPopulatedChild]
+      ]
+    : [
+        [node.edges, isPopulatedEdge],
+        [node.children, isPopulatedChild]
+      ];
+
+  let moved = 0;
+  let orphaned = 0;
+  const targetValid = validKeysFor(nextShape, node.sides);
+
+  for (const [dict, isPopulated] of dicts) {
+    if (!dict || typeof dict !== 'object') continue;
+    // Stage moves so swaps (e.g. e2 <-> e3) never collide
+    const staged = [];
+    for (const [fromK, toK] of pairs) {
+      if (Object.prototype.hasOwnProperty.call(dict, fromK) && isPopulated(dict[fromK])) {
+        if (!isPopulated(dict[toK])) {
+          staged.push([fromK, toK, dict[fromK]]);
+        }
+      }
+    }
+    for (const [fromK] of staged) delete dict[fromK];
+    for (const [, toK, val] of staged) {
+      dict[toK] = val;
+      moved++;
+    }
+    for (const k of Object.keys(dict)) {
+      if (!targetValid.has(k) && isPopulated(dict[k])) {
+        orphaned++;
+      }
+    }
+  }
+
+  return { moved, orphaned };
+}
+
+function renderPanelShapeControls(body, node, scope, role = 'child') {
   const shapeCard = document.createElement('div');
   shapeCard.className = 'c-sec';
   const shId = nextUid('pn-sh');
   const curShape = node.shape || 'rect';
   shapeCard.innerHTML = `
-    <label for="${shId}" class="c-sec-title">Bentuk Panel</label>
-    <select id="${shId}" class="c-select" aria-label="Bentuk panel">
-      <option value="rect" ${curShape === 'rect' ? 'selected' : ''}>Persegi Panjang</option>
-      <option value="trapezoid" ${curShape === 'trapezoid' ? 'selected' : ''}>Trapesium (Mengerucut / Melebar)</option>
-      <option value="triangle" ${curShape === 'triangle' ? 'selected' : ''}>Segitiga (Limas)</option>
+    <label for="${shId}" class="c-sec-title">${escHtml(t('st.shape.lbl'))}</label>
+    <select id="${shId}" class="c-select" aria-label="${escHtml(t('st.shape.lbl'))}">
+      <option value="rect" ${curShape === 'rect' ? 'selected' : ''}>${escHtml(t('st.shape.rect'))}</option>
+      <option value="trapezoid" ${curShape === 'trapezoid' ? 'selected' : ''}>${escHtml(t('st.shape.trap'))}</option>
+      <option value="triangle" ${curShape === 'triangle' ? 'selected' : ''}>${escHtml(t('st.shape.tri'))}</option>
+      <option value="hexagon" ${curShape === 'hexagon' ? 'selected' : ''}>${escHtml(t('st.shape.hex'))}</option>
+      <option value="octagon" ${curShape === 'octagon' ? 'selected' : ''}>${escHtml(t('st.shape.oct'))}</option>
     </select>
   `;
   shapeCard.querySelector(`#${shId}`).addEventListener('change', (e) => {
     pushHistory();
+    const prevShape = node.shape || 'rect';
     const ns = e.target.value;
     node.shape = ns;
     if (ns === 'trapezoid') {
@@ -2949,6 +4526,24 @@ function renderPanelShapeControls(body, node, scope) {
       if (node.angleRightRule === undefined) node.angleRightRule = { mode: 'fixed', value: -12 };
     } else if (ns === 'triangle') {
       if (node.apexOffsetRule === undefined) node.apexOffsetRule = { mode: 'fixed', value: 0 };
+    } else if (ns === 'hexagon' || ns === 'octagon') {
+      if (!node.propMode) node.propMode = 'regular';
+      if (role === 'strip' && node.chamferRule === undefined) {
+        node.chamferRule = { mode: 'formula', expr: ns === 'hexagon' ? '0.25 * H' : '0.2 * min(L, H)', minExpr: '2', maxExpr: '' };
+      }
+      if (role === 'strip' && ns === 'hexagon' && node.apexOffsetRule === undefined) {
+        node.apexOffsetRule = { mode: 'fixed', value: 0 };
+      }
+    }
+    const { moved, orphaned } = migrateShapeSlots(node, prevShape, ns, role);
+    if (orphaned > 0) {
+      showToast(getLang() === 'id'
+        ? `Bentuk diubah: ${moved} sisi dipindah, ${orphaned} sisi ekstra disimpan (Ctrl+Z untuk batal).`
+        : `Shape changed: ${moved} slot(s) migrated, ${orphaned} extra slot(s) retained (Ctrl+Z to undo).`);
+    } else if (moved > 0) {
+      showToast(getLang() === 'id'
+        ? `Bentuk diubah: ${moved} flap/panel ikut dipindahkan.`
+        : `Shape changed: ${moved} flap/panel slot(s) migrated.`);
     }
     ensureValidSelection();
     renderAllPanels();
@@ -2960,10 +4555,10 @@ function renderPanelShapeControls(body, node, scope) {
     const tmSel = document.createElement('select');
     tmSel.id = tmId;
     tmSel.className = 'c-select';
-    tmSel.setAttribute('aria-label', 'Mode ukuran trapesium');
+    tmSel.setAttribute('aria-label', t('st.shape.taperModeAria'));
     tmSel.innerHTML = `
-      <option value="outer_width" ${taperMode !== 'angles' ? 'selected' : ''}>Berdasarkan Lebar Ujung</option>
-      <option value="angles" ${taperMode === 'angles' ? 'selected' : ''}>Berdasarkan Sudut Miring (&deg;)</option>
+      <option value="outer_width" ${taperMode !== 'angles' ? 'selected' : ''}>${escHtml(t('st.shape.taperOuterW'))}</option>
+      <option value="angles" ${taperMode === 'angles' ? 'selected' : ''}>${escHtml(t('st.shape.taperAngles'))}</option>
     `;
     tmSel.addEventListener('change', (e) => {
       pushHistory();
@@ -2974,18 +4569,43 @@ function renderPanelShapeControls(body, node, scope) {
     shapeCard.appendChild(tmSel);
 
     if (taperMode === 'angles') {
-      shapeCard.appendChild(createSmartRuleRow({ label: 'Sudut Kiri', getRule: () => node.angleLeftRule ?? 0, setRule: r => { node.angleLeftRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'], unit: '°' }));
-      shapeCard.appendChild(createSmartRuleRow({ label: 'Sudut Kanan', getRule: () => node.angleRightRule ?? 0, setRule: r => { node.angleRightRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'], unit: '°' }));
+      shapeCard.appendChild(createSmartRuleRow({ label: t('st.shape.angLeft'), getRule: () => node.angleLeftRule ?? 0, setRule: r => { node.angleLeftRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'], unit: '°' }));
+      shapeCard.appendChild(createSmartRuleRow({ label: t('st.shape.angRight'), getRule: () => node.angleRightRule ?? 0, setRule: r => { node.angleRightRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'], unit: '°' }));
       const hint = document.createElement('p');
       hint.className = 'c-hint';
-      hint.textContent = 'Positif = melebar keluar, Negatif = mengerucut masuk.';
+      hint.textContent = t('st.shape.angHint');
       shapeCard.appendChild(hint);
     } else {
-      shapeCard.appendChild(createSmartRuleRow({ label: 'Lebar Ujung', getRule: () => node.outerWidthRule ?? 'baseLen', setRule: r => { node.outerWidthRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'] }));
-      shapeCard.appendChild(createSmartRuleRow({ label: 'Geser Ujung', getRule: () => node.topShiftRule ?? 0, setRule: r => { node.topShiftRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'] }));
+      shapeCard.appendChild(createSmartRuleRow({ label: t('st.shape.outerW'), getRule: () => node.outerWidthRule ?? 'baseLen', setRule: r => { node.outerWidthRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'] }));
+      shapeCard.appendChild(createSmartRuleRow({ label: t('st.shape.topShift'), getRule: () => node.topShiftRule ?? 0, setRule: r => { node.topShiftRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'] }));
     }
   } else if (curShape === 'triangle') {
-    shapeCard.appendChild(createSmartRuleRow({ label: 'Geser Puncak', getRule: () => node.apexOffsetRule ?? 0, setRule: r => { node.apexOffsetRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'] }));
+    shapeCard.appendChild(createSmartRuleRow({ label: t('st.shape.apexShift'), getRule: () => node.apexOffsetRule ?? 0, setRule: r => { node.apexOffsetRule = r; }, scope, extraVars: ['baseLen', 'edgeLen'] }));
+  } else if (curShape === 'hexagon' || curShape === 'octagon') {
+    if (role === 'strip') {
+      shapeCard.appendChild(createSmartRuleRow({ label: t('st.shape.chamfer'), getRule: () => node.chamferRule ?? (curShape === 'hexagon' ? '0.25 * H' : '0.2 * min(L, H)'), setRule: r => { node.chamferRule = r; }, scope, extraVars: ['baseLen'] }));
+      if (curShape === 'hexagon') {
+        shapeCard.appendChild(createSmartRuleRow({ label: t('st.shape.apexShift'), getRule: () => node.apexOffsetRule ?? 0, setRule: r => { node.apexOffsetRule = r; }, scope, extraVars: ['baseLen'] }));
+      }
+    } else {
+      const pmId = nextUid('pn-pm');
+      const propMode = node.propMode || 'regular';
+      const pmSel = document.createElement('select');
+      pmSel.id = pmId;
+      pmSel.className = 'c-select';
+      pmSel.setAttribute('aria-label', t('st.shape.propModeAria'));
+      pmSel.innerHTML = `
+        <option value="regular" ${propMode !== 'custom' ? 'selected' : ''}>${escHtml(t('st.shape.propRegular'))}</option>
+        <option value="custom" ${propMode === 'custom' ? 'selected' : ''}>${escHtml(t('st.shape.propCustom'))}</option>
+      `;
+      pmSel.addEventListener('change', (e) => {
+        pushHistory();
+        node.propMode = e.target.value;
+        renderRightInspector();
+        refreshOutputsOnly();
+      });
+      shapeCard.appendChild(pmSel);
+    }
   }
 
   body.appendChild(shapeCard);
@@ -3028,13 +4648,13 @@ function renderRightInspector() {
     topCard.innerHTML = `
       <label class="c-check-row" for="${chkEn}">
         <input type="checkbox" class="st-check" id="${chkEn}" ${cfg.enabled !== false ? 'checked' : ''}>
-        <span>Tampilkan Garis Sambungan Ini</span>
+        <span>${escHtml(t('st.seam.show'))}</span>
       </label>
-      <select id="${selMode}" class="c-select" aria-label="Jenis garis sambungan">
-        <option value="fold" ${cfg.mode !== 'cut' ? 'selected' : ''}>Garis Lipat (Merah Putus-Putus)</option>
-        <option value="cut" ${cfg.mode === 'cut' ? 'selected' : ''}>Garis Potong / Slit (Biru)</option>
+      <select id="${selMode}" class="c-select" aria-label="Seam mode">
+        <option value="fold" ${cfg.mode !== 'cut' ? 'selected' : ''}>${escHtml(t('st.seam.fold'))}</option>
+        <option value="cut" ${cfg.mode === 'cut' ? 'selected' : ''}>${escHtml(t('st.seam.cut'))}</option>
       </select>
-      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-reset-seam">${STUDIO_ICONS.reset}<span>Reset Bawaan</span></button>
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-reset-seam">${STUDIO_ICONS.reset}<span>${escHtml(t('st.common.resetDefault'))}</span></button>
     `;
     topCard.querySelector(`#${chkEn}`).addEventListener('change', (e) => {
       pushHistory();
@@ -3059,10 +4679,10 @@ function renderRightInspector() {
 
     const rulesSec = document.createElement('div');
     rulesSec.className = 'c-sec';
-    rulesSec.appendChild(createSmartRuleRow({ label: 'Geser (Offset)', getRule: () => cfg.offsetRule ?? 0, setRule: r => { cfg.offsetRule = r; }, scope, extraVars: ['seamLen'] }));
-    rulesSec.appendChild(createSmartRuleRow({ label: 'Lengkungan', getRule: () => cfg.bulgeRule ?? 0, setRule: r => { cfg.bulgeRule = r; }, scope, extraVars: ['seamLen'] }));
-    rulesSec.appendChild(createSmartRuleRow({ label: 'Mundur Awal', getRule: () => cfg.startInsetRule ?? 0, setRule: r => { cfg.startInsetRule = r; }, scope, extraVars: ['seamLen'] }));
-    rulesSec.appendChild(createSmartRuleRow({ label: 'Mundur Akhir', getRule: () => cfg.endInsetRule ?? 0, setRule: r => { cfg.endInsetRule = r; }, scope, extraVars: ['seamLen'] }));
+    rulesSec.appendChild(createSmartRuleRow({ label: t('st.seam.offset'), getRule: () => cfg.offsetRule ?? 0, setRule: r => { cfg.offsetRule = r; }, scope, extraVars: ['seamLen'] }));
+    rulesSec.appendChild(createSmartRuleRow({ label: t('st.step.bulge'), getRule: () => cfg.bulgeRule ?? 0, setRule: r => { cfg.bulgeRule = r; }, scope, extraVars: ['seamLen'] }));
+    rulesSec.appendChild(createSmartRuleRow({ label: t('st.ef.startInset'), getRule: () => cfg.startInsetRule ?? 0, setRule: r => { cfg.startInsetRule = r; }, scope, extraVars: ['seamLen'] }));
+    rulesSec.appendChild(createSmartRuleRow({ label: t('st.ef.endInset'), getRule: () => cfg.endInsetRule ?? 0, setRule: r => { cfg.endInsetRule = r; }, scope, extraVars: ['seamLen'] }));
     body.appendChild(rulesSec);
     return;
   }
@@ -3084,15 +4704,17 @@ function renderRightInspector() {
       const curShape = node.shape || 'rect';
       card.innerHTML = `
         <div>
-          <label for="${nId}" class="c-sec-title">Nama Alas</label>
+          <label for="${nId}" class="c-sec-title">${escHtml(t('st.base.name'))}</label>
           <input type="text" id="${nId}" class="c-input" value="${escHtml(node.name || 'ALAS BAWAH')}">
         </div>
         <div>
-          <label for="${shId}" class="c-sec-title">Bentuk Alas</label>
-          <select id="${shId}" class="c-select" aria-label="Bentuk alas tray">
-            <option value="rect" ${curShape === 'rect' ? 'selected' : ''}>Persegi Panjang</option>
-            <option value="trapezoid" ${curShape === 'trapezoid' ? 'selected' : ''}>Trapesium</option>
-            <option value="polygon" ${curShape === 'polygon' ? 'selected' : ''}>Poligon Segi-N (Limas / Heksagon)</option>
+          <label for="${shId}" class="c-sec-title">${escHtml(t('st.base.shape'))}</label>
+          <select id="${shId}" class="c-select" aria-label="${escHtml(t('st.base.shape'))}">
+            <option value="rect" ${curShape === 'rect' ? 'selected' : ''}>${escHtml(t('st.shape.rect'))}</option>
+            <option value="trapezoid" ${curShape === 'trapezoid' ? 'selected' : ''}>${escHtml(t('st.addPop.shapeTrap'))}</option>
+            <option value="hexagon" ${curShape === 'hexagon' ? 'selected' : ''}>${escHtml(t('st.shape.hex'))}</option>
+            <option value="octagon" ${curShape === 'octagon' ? 'selected' : ''}>${escHtml(t('st.shape.oct'))}</option>
+            <option value="polygon" ${curShape === 'polygon' ? 'selected' : ''}>${escHtml(t('st.shape.poly'))}</option>
           </select>
         </div>
       `;
@@ -3104,43 +4726,56 @@ function renderRightInspector() {
       });
       card.querySelector(`#${shId}`).addEventListener('change', (e) => {
         pushHistory();
+        const prevShape = node.shape || 'rect';
         const ns = e.target.value;
         node.shape = ns;
         if (ns === 'trapezoid') {
           if (node.topWRule === undefined) node.topWRule = { mode: 'formula', expr: '0.75 * L', minExpr: '8', maxExpr: '' };
           if (node.topShiftRule === undefined) node.topShiftRule = { mode: 'fixed', value: 0 };
-        } else if (ns === 'polygon') {
-          if (!node.sides) node.sides = 6;
+        } else if (ns === 'polygon' || ns === 'hexagon' || ns === 'octagon') {
+          if (ns === 'hexagon') node.sides = 6;
+          else if (ns === 'octagon') node.sides = 8;
+          else if (!node.sides) node.sides = 6;
           if (!node.sizeMode) node.sizeMode = 'side';
           if (node.sideLenRule === undefined) node.sideLenRule = { mode: 'formula', expr: 'L', minExpr: '8', maxExpr: '' };
           if (node.radiusRule === undefined) node.radiusRule = { mode: 'formula', expr: '0.6 * L', minExpr: '8', maxExpr: '' };
           if (node.rotationRule === undefined) node.rotationRule = { mode: 'fixed', value: 0 };
         }
+        const { moved, orphaned } = migrateShapeSlots(node, prevShape, ns, 'base');
+        if (orphaned > 0) {
+          showToast(getLang() === 'id'
+            ? `Alas diubah: ${moved} sisi dipindah, ${orphaned} sisi ekstra disimpan (Ctrl+Z untuk batal).`
+            : `Base shape changed: ${moved} slot(s) migrated, ${orphaned} extra slot(s) retained (Ctrl+Z to undo).`);
+        } else if (moved > 0) {
+          showToast(getLang() === 'id'
+            ? `Alas diubah: ${moved} dinding/flap ikut dipindahkan.`
+            : `Base shape changed: ${moved} wall/flap slot(s) migrated.`);
+        }
         ensureValidSelection();
         renderAllPanels();
       });
 
-      if (curShape === 'polygon') {
+      if (curShape === 'polygon' || curShape === 'hexagon' || curShape === 'octagon') {
         const sidesId = nextUid('bs-sides');
         const smId = nextUid('bs-sm');
         const polyGrid = document.createElement('div');
         polyGrid.style.display = 'grid';
-        polyGrid.style.gridTemplateColumns = '90px minmax(0, 1fr)';
+        polyGrid.style.gridTemplateColumns = curShape === 'polygon' ? '90px minmax(0, 1fr)' : 'minmax(0, 1fr)';
         polyGrid.style.gap = '4px';
         polyGrid.innerHTML = `
-          <div>
-            <label for="${sidesId}" class="c-sec-title">Jumlah Sisi</label>
+          ${curShape === 'polygon' ? `<div>
+            <label for="${sidesId}" class="c-sec-title">${escHtml(t('st.base.sides'))}</label>
             <input type="number" id="${sidesId}" class="c-input" min="3" max="12" step="1" value="${Math.max(3, Math.min(12, Math.round(Number(node.sides) || 6)))}">
-          </div>
+          </div>` : ''}
           <div>
-            <label for="${smId}" class="c-sec-title">Mode Ukuran</label>
+            <label for="${smId}" class="c-sec-title">${escHtml(t('st.base.sizeMode'))}</label>
             <select id="${smId}" class="c-select">
-              <option value="side" ${node.sizeMode !== 'radius' ? 'selected' : ''}>Panjang Sisi</option>
-              <option value="radius" ${node.sizeMode === 'radius' ? 'selected' : ''}>Jari-jari Luar</option>
+              <option value="side" ${node.sizeMode !== 'radius' ? 'selected' : ''}>${escHtml(t('st.base.sideLen'))}</option>
+              <option value="radius" ${node.sizeMode === 'radius' ? 'selected' : ''}>${escHtml(t('st.base.outerRad'))}</option>
             </select>
           </div>
         `;
-        polyGrid.querySelector(`#${sidesId}`).addEventListener('input', (e) => {
+        polyGrid.querySelector(`#${sidesId}`)?.addEventListener('input', (e) => {
           const val = Math.round(Number(e.target.value));
           if (Number.isFinite(val) && val >= 3 && val <= 12) {
             node.sides = val;
@@ -3158,18 +4793,18 @@ function renderRightInspector() {
         card.appendChild(polyGrid);
 
         if (node.sizeMode === 'radius') {
-          card.appendChild(createSmartRuleRow({ label: 'Radius Alas', getRule: () => node.radiusRule ?? '0.6 * L', setRule: r => { node.radiusRule = r; }, scope }));
+          card.appendChild(createSmartRuleRow({ label: t('st.base.radLbl'), getRule: () => node.radiusRule ?? '0.6 * L', setRule: r => { node.radiusRule = r; }, scope }));
         } else {
-          card.appendChild(createSmartRuleRow({ label: 'Panjang Sisi', getRule: () => node.sideLenRule ?? 'L', setRule: r => { node.sideLenRule = r; }, scope }));
+          card.appendChild(createSmartRuleRow({ label: t('st.base.sideLen'), getRule: () => node.sideLenRule ?? 'L', setRule: r => { node.sideLenRule = r; }, scope }));
         }
-        card.appendChild(createSmartRuleRow({ label: 'Rotasi Alas', getRule: () => node.rotationRule ?? 0, setRule: r => { node.rotationRule = r; }, scope, unit: '°' }));
+        card.appendChild(createSmartRuleRow({ label: t('st.base.rotLbl'), getRule: () => node.rotationRule ?? 0, setRule: r => { node.rotationRule = r; }, scope, unit: '°' }));
       } else {
-        card.appendChild(createSmartRuleRow({ label: curShape === 'trapezoid' ? 'Lebar Bawah' : 'Lebar Alas', getRule: () => node.wRule ?? 'L', setRule: r => { node.wRule = r; }, scope }));
+        card.appendChild(createSmartRuleRow({ label: curShape === 'trapezoid' ? (getLang() === 'id' ? 'Lebar Bawah' : 'Bottom Width') : (getLang() === 'id' ? 'Lebar Alas' : 'Base Width'), getRule: () => node.wRule ?? 'L', setRule: r => { node.wRule = r; }, scope }));
         if (curShape === 'trapezoid') {
-          card.appendChild(createSmartRuleRow({ label: 'Lebar Atas', getRule: () => node.topWRule ?? '0.75 * L', setRule: r => { node.topWRule = r; }, scope }));
-          card.appendChild(createSmartRuleRow({ label: 'Geser Atas', getRule: () => node.topShiftRule ?? 0, setRule: r => { node.topShiftRule = r; }, scope }));
+          card.appendChild(createSmartRuleRow({ label: t('st.base.topW'), getRule: () => node.topWRule ?? '0.75 * L', setRule: r => { node.topWRule = r; }, scope }));
+          card.appendChild(createSmartRuleRow({ label: t('st.base.topShift'), getRule: () => node.topShiftRule ?? 0, setRule: r => { node.topShiftRule = r; }, scope }));
         }
-        card.appendChild(createSmartRuleRow({ label: 'Tinggi Alas', getRule: () => node.hRule ?? 'W', setRule: r => { node.hRule = r; }, scope }));
+        card.appendChild(createSmartRuleRow({ label: t('st.base.height'), getRule: () => node.hRule ?? 'W', setRule: r => { node.hRule = r; }, scope }));
       }
       body.appendChild(card);
 
@@ -3178,7 +4813,7 @@ function renderRightInspector() {
       const addChildBtn = document.createElement('button');
       addChildBtn.type = 'button';
       addChildBtn.className = 'st-icon-btn st-icon-btn--accent';
-      addChildBtn.innerHTML = `${STUDIO_ICONS.plus}<span>Tambah Panel Dinding...</span>`;
+      addChildBtn.innerHTML = `${STUDIO_ICONS.plus}<span>${escHtml(t('st.base.addWall'))}</span>`;
       addChildBtn.addEventListener('click', () => openAddPanelPopover(document.getElementById('btn-left-add') || addChildBtn));
       actCard.appendChild(addChildBtn);
       body.appendChild(actCard);
@@ -3191,7 +4826,7 @@ function renderRightInspector() {
       const nId = nextUid('ch-nm');
       card.innerHTML = `
         <div>
-          <label for="${nId}" class="c-sec-title">Nama Panel</label>
+          <label for="${nId}" class="c-sec-title">${escHtml(t('st.panel.name'))}</label>
           <input type="text" id="${nId}" class="c-input" value="${escHtml(entry.name)}">
         </div>
       `;
@@ -3201,7 +4836,28 @@ function renderRightInspector() {
         renderLeftDrawer();
         refreshOutputsOnly();
       });
-      card.appendChild(createSmartRuleRow({ label: 'Tinggi Panel', getRule: () => node.depthRule ?? 'H', setRule: r => { node.depthRule = r; }, scope, extraVars: ['baseLen', 'edgeLen', 'parentEdgeLen'], onAfterChange: () => renderLeftDrawer() }));
+      const chShape = node.shape || 'rect';
+      const isRegPolyChild = (chShape === 'hexagon' || chShape === 'octagon') && (node.propMode || 'regular') !== 'custom';
+      if (isRegPolyChild) {
+        const hit = lastEvalGeom?.hitMap?.panels?.find(p => p.id === entry.id);
+        let calcTxt = chShape === 'hexagon' ? 'baseLen × √3' : 'baseLen × (1 + √2)';
+        if (hit && Array.isArray(hit.polygon) && hit.polygon.length >= 2) {
+          const p0 = hit.polygon[0];
+          const pLast = hit.polygon[hit.polygon.length - 1];
+          const eLen = Math.hypot(pLast[0] - p0[0], pLast[1] - p0[1]);
+          const hVal = round3(eLen * (chShape === 'hexagon' ? Math.sqrt(3) : (1 + Math.SQRT2)));
+          calcTxt = `${hVal} mm  (${calcTxt})`;
+        }
+        const roBox = document.createElement('div');
+        roBox.innerHTML = `
+          <span class="c-sec-title">${escHtml(t('st.panel.height'))} <span class="k-muted">(${escHtml(t('st.insp.heightAutoReg'))})</span></span>
+          <div class="c-input" aria-readonly="true" style="opacity:0.78;background:var(--panel);font-variant-numeric:tabular-nums;">${escHtml(calcTxt)}</div>
+          <p class="c-hint" style="margin-top:3px;">${escHtml(t('st.insp.heightAutoRegHint'))}</p>
+        `;
+        card.appendChild(roBox);
+      } else {
+        card.appendChild(createSmartRuleRow({ label: t('st.panel.height'), getRule: () => node.depthRule ?? 'H', setRule: r => { node.depthRule = r; }, scope, extraVars: ['baseLen', 'edgeLen', 'parentEdgeLen'], onAfterChange: () => renderLeftDrawer() }));
+      }
       body.appendChild(card);
 
       const attachCard = document.createElement('div');
@@ -3209,33 +4865,33 @@ function renderRightInspector() {
       const amId = nextUid('ch-am');
       const curAttachMode = node.attachMode || 'inset';
       attachCard.innerHTML = `
-        <label for="${amId}" class="c-sec-title">Pangkal Penempelan</label>
-        <select id="${amId}" class="c-select" aria-label="Mode pangkal panel">
-          <option value="inset" ${curAttachMode !== 'width' ? 'selected' : ''}>Penuh / Inset Kiri-Kanan</option>
-          <option value="width" ${curAttachMode === 'width' ? 'selected' : ''}>Lebar Pangkal Khusus</option>
+        <label for="${amId}" class="c-sec-title">${escHtml(t('st.panel.attachMode'))}</label>
+        <select id="${amId}" class="c-select" aria-label="${escHtml(t('st.panel.attachMode'))}">
+          <option value="inset" ${curAttachMode !== 'width' ? 'selected' : ''}>${escHtml(t('st.panel.attachInset'))}</option>
+          <option value="width" ${curAttachMode === 'width' ? 'selected' : ''}>${escHtml(t('st.panel.attachWidth'))}</option>
         </select>
       `;
       attachCard.querySelector(`#${amId}`).addEventListener('change', (e) => {
         pushHistory();
         node.attachMode = e.target.value;
         if (node.attachMode === 'width' && node.attachWidthRule === undefined) {
-          node.attachWidthRule = { mode: 'formula', expr: '0.6 * parentEdgeLen', minExpr: '4', maxExpr: '' };
+          node.attachWidthRule = { mode: 'formula', expr: 'parentEdgeLen + 2 * board', minExpr: '4', maxExpr: '' };
           node.attachAlign = node.attachAlign || 'center';
         }
         renderRightInspector();
         refreshOutputsOnly();
       });
       if (curAttachMode === 'width') {
-        attachCard.appendChild(createSmartRuleRow({ label: 'Lebar Pangkal', getRule: () => node.attachWidthRule ?? 'parentEdgeLen', setRule: r => { node.attachWidthRule = r; }, scope, extraVars: ['edgeLen', 'parentEdgeLen'] }));
+        attachCard.appendChild(createSmartRuleRow({ label: t('st.panel.attachWidthLbl'), getRule: () => node.attachWidthRule ?? 'parentEdgeLen', setRule: r => { node.attachWidthRule = r; }, scope, extraVars: ['board', 'edgeLen', 'parentEdgeLen'] }));
         const alId = nextUid('ch-al');
         const alSel = document.createElement('select');
         alSel.id = alId;
         alSel.className = 'c-select';
-        alSel.setAttribute('aria-label', 'Perataan pangkal');
+        alSel.setAttribute('aria-label', t('st.panel.alignAria'));
         alSel.innerHTML = `
-          <option value="center" ${(!node.attachAlign || node.attachAlign === 'center') ? 'selected' : ''}>Rata Tengah</option>
-          <option value="start" ${node.attachAlign === 'start' ? 'selected' : ''}>Rata Awal (Kiri)</option>
-          <option value="end" ${node.attachAlign === 'end' ? 'selected' : ''}>Rata Akhir (Kanan)</option>
+          <option value="center" ${(!node.attachAlign || node.attachAlign === 'center') ? 'selected' : ''}>${escHtml(t('st.panel.alignCenter'))}</option>
+          <option value="start" ${node.attachAlign === 'start' ? 'selected' : ''}>${escHtml(t('st.panel.alignStart'))}</option>
+          <option value="end" ${node.attachAlign === 'end' ? 'selected' : ''}>${escHtml(t('st.panel.alignEnd'))}</option>
         `;
         alSel.addEventListener('change', (e) => {
           pushHistory();
@@ -3244,25 +4900,29 @@ function renderRightInspector() {
         });
         attachCard.appendChild(alSel);
       } else {
-        attachCard.appendChild(createSmartRuleRow({ label: 'Inset Awal', getRule: () => node.insetStartRule ?? 0, setRule: r => { node.insetStartRule = r; }, scope, extraVars: ['edgeLen', 'parentEdgeLen'] }));
-        attachCard.appendChild(createSmartRuleRow({ label: 'Inset Akhir', getRule: () => node.insetEndRule ?? 0, setRule: r => { node.insetEndRule = r; }, scope, extraVars: ['edgeLen', 'parentEdgeLen'] }));
+        attachCard.appendChild(createSmartRuleRow({ label: t('st.panel.insetStart'), getRule: () => node.insetStartRule ?? 0, setRule: r => { node.insetStartRule = r; }, scope, extraVars: ['board', 'edgeLen', 'parentEdgeLen'] }));
+        attachCard.appendChild(createSmartRuleRow({ label: t('st.panel.insetEnd'), getRule: () => node.insetEndRule ?? 0, setRule: r => { node.insetEndRule = r; }, scope, extraVars: ['board', 'edgeLen', 'parentEdgeLen'] }));
       }
+      const wHint = document.createElement('p');
+      wHint.className = 'c-hint';
+      wHint.textContent = t('st.panel.widthHint');
+      attachCard.appendChild(wHint);
       body.appendChild(attachCard);
 
-      renderPanelShapeControls(body, node, scope);
+      renderPanelShapeControls(body, node, scope, 'child');
 
       const actCard = document.createElement('div');
       actCard.className = 'c-sec';
       const addChildBtn = document.createElement('button');
       addChildBtn.type = 'button';
       addChildBtn.className = 'st-icon-btn st-icon-btn--accent';
-      addChildBtn.innerHTML = `${STUDIO_ICONS.plus}<span>Tambah Panel Anak...</span>`;
+      addChildBtn.innerHTML = `${STUDIO_ICONS.plus}<span>${escHtml(t('st.panel.addChild'))}</span>`;
       addChildBtn.addEventListener('click', () => openAddPanelPopover(document.getElementById('btn-left-add') || addChildBtn));
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'st-icon-btn st-icon-btn--outlined';
-      delBtn.innerHTML = `${STUDIO_ICONS.trash}<span>Hapus Panel Ini</span>`;
+      delBtn.innerHTML = `${STUDIO_ICONS.trash}<span>${escHtml(t('st.panel.delete'))}</span>`;
       delBtn.addEventListener('click', () => {
         pushHistory();
         if (entry.parentChildrenContainer && entry.attachEdgeKey) {
@@ -3285,7 +4945,7 @@ function renderRightInspector() {
     const hasCustomH = node.hRule !== undefined && node.hRule !== '' && node.hRule !== null;
     card.innerHTML = `
       <div>
-        <label for="${nId}" class="c-sec-title">Nama Panel</label>
+        <label for="${nId}" class="c-sec-title">${escHtml(t('st.panel.name'))}</label>
         <input type="text" id="${nId}" class="c-input" value="${escHtml(node.name)}">
       </div>
     `;
@@ -3295,12 +4955,12 @@ function renderRightInspector() {
       renderLeftDrawer();
       refreshOutputsOnly();
     });
-    card.appendChild(createSmartRuleRow({ label: 'Lebar Dasar', getRule: () => node.wRule, setRule: r => { node.wRule = r; }, scope, onAfterChange: () => renderLeftDrawer() }));
+    card.appendChild(createSmartRuleRow({ label: t('st.strip.baseW'), getRule: () => node.wRule, setRule: r => { node.wRule = r; }, scope, onAfterChange: () => renderLeftDrawer() }));
 
     const hToggle = document.createElement('label');
     hToggle.className = 'c-check-row';
     hToggle.htmlFor = chkHId;
-    hToggle.innerHTML = `<input type="checkbox" class="st-check" id="${chkHId}" ${hasCustomH ? 'checked' : ''}><span>Tinggi Khusus Panel Ini</span>`;
+    hToggle.innerHTML = `<input type="checkbox" class="st-check" id="${chkHId}" ${hasCustomH ? 'checked' : ''}><span>${escHtml(t('st.strip.customH'))}</span>`;
     hToggle.querySelector('input').addEventListener('change', (e) => {
       pushHistory();
       if (e.target.checked) {
@@ -3313,20 +4973,20 @@ function renderRightInspector() {
     });
     card.appendChild(hToggle);
     if (hasCustomH) {
-      card.appendChild(createSmartRuleRow({ label: 'Tinggi Panel', getRule: () => node.hRule ?? 'H', setRule: r => { node.hRule = r; }, scope }));
+      card.appendChild(createSmartRuleRow({ label: t('st.panel.height'), getRule: () => node.hRule ?? 'H', setRule: r => { node.hRule = r; }, scope }));
     }
-    card.appendChild(createSmartRuleRow({ label: 'Top Inset', getRule: () => node.topInsetRule ?? 0, setRule: r => { node.topInsetRule = r; }, scope }));
-    card.appendChild(createSmartRuleRow({ label: 'Bottom Inset', getRule: () => node.bottomInsetRule ?? 0, setRule: r => { node.bottomInsetRule = r; }, scope }));
+    card.appendChild(createSmartRuleRow({ label: t('st.strip.topInset'), getRule: () => node.topInsetRule ?? 0, setRule: r => { node.topInsetRule = r; }, scope }));
+    card.appendChild(createSmartRuleRow({ label: t('st.strip.bottomInset'), getRule: () => node.bottomInsetRule ?? 0, setRule: r => { node.bottomInsetRule = r; }, scope }));
     body.appendChild(card);
 
-    renderPanelShapeControls(body, node, scope);
+    renderPanelShapeControls(body, node, scope, 'strip');
 
     const actCard = document.createElement('div');
     actCard.className = 'c-sec';
     const addChildBtn = document.createElement('button');
     addChildBtn.type = 'button';
     addChildBtn.className = 'st-icon-btn st-icon-btn--accent';
-    addChildBtn.innerHTML = `${STUDIO_ICONS.plus}<span>Tambah Panel Anak / Strip...</span>`;
+    addChildBtn.innerHTML = `${STUDIO_ICONS.plus}<span>${escHtml(t('st.strip.addChild'))}</span>`;
     addChildBtn.addEventListener('click', () => openAddPanelPopover(document.getElementById('btn-left-add') || addChildBtn));
     actCard.appendChild(addChildBtn);
     body.appendChild(actCard);
@@ -3339,7 +4999,7 @@ function renderRightInspector() {
     if (edgeTabs) edgeTabs.hidden = true;
     const item = (blueprint.cutouts || []).find(c => c.id === selectedTarget.cutoutId);
     if (!item) return;
-    if (titleEl) titleEl.textContent = item.name || 'Elemen Dalam';
+    if (titleEl) titleEl.textContent = item.name || t('st.cutout.defaultName');
 
     const allPanelOpts = walkBlueprintPanels(blueprint).map(p => ({ id: p.id, name: p.name }));
 
@@ -3358,27 +5018,32 @@ function renderRightInspector() {
         <select id="${pnId}" class="c-select" aria-label="Panel target">
           ${allPanelOpts.map(p => `<option value="${escHtml(p.id)}" ${item.panelId === p.id ? 'selected' : ''}>${escHtml(p.name)}</option>`).join('')}
         </select>
-        <select id="${lyId}" class="c-select" aria-label="Jenis garis">
-          <option value="cut" ${item.layer !== 'fold' ? 'selected' : ''}>Potong (Biru)</option>
-          <option value="fold" ${item.layer === 'fold' ? 'selected' : ''}>Lipat (Merah)</option>
+        <select id="${lyId}" class="c-select" aria-label="Layer">
+          <option value="cut" ${item.layer !== 'fold' ? 'selected' : ''}>${escHtml(t('st.ef.layerCut'))}</option>
+          <option value="fold" ${item.layer === 'fold' ? 'selected' : ''}>${escHtml(t('st.ef.layerFold'))}</option>
         </select>
       </div>
-      <select id="${shId}" class="c-select" aria-label="Bentuk elemen">
-        <option value="line" ${item.shape === 'line' ? 'selected' : ''}>Garis Lurus / Miring</option>
-        <option value="rect" ${item.shape === 'rect' ? 'selected' : ''}>Kotak / Jendela</option>
-        <option value="circle" ${item.shape === 'circle' ? 'selected' : ''}>Lingkaran</option>
-        <option value="stadium" ${item.shape === 'stadium' ? 'selected' : ''}>Kapsul / Handle</option>
+      <select id="${shId}" class="c-select" aria-label="Shape">
+        <option value="line" ${item.shape === 'line' ? 'selected' : ''}>${escHtml(t('st.cutout.shapeLine'))}</option>
+        <option value="path" ${item.shape === 'path' ? 'selected' : ''}>${escHtml(t('st.ef.kindPath'))}</option>
+        <option value="polyline" ${item.shape === 'polyline' ? 'selected' : ''}>${escHtml(t('st.ef.kindPoly'))}</option>
+        <option value="hook_tab" ${item.shape === 'hook_tab' ? 'selected' : ''}>${escHtml(t('st.ef.kindHook'))}</option>
+        <option value="lock_slot" ${item.shape === 'lock_slot' ? 'selected' : ''}>${escHtml(t('st.ef.kindSlot'))}</option>
+        <option value="u_cut" ${item.shape === 'u_cut' ? 'selected' : ''}>${escHtml(t('st.ef.kindUCut'))}</option>
+        <option value="rect" ${item.shape === 'rect' ? 'selected' : ''}>${escHtml(t('st.cutout.shapeRect'))}</option>
+        <option value="circle" ${item.shape === 'circle' ? 'selected' : ''}>${escHtml(t('st.cutout.shapeCircle'))}</option>
+        <option value="stadium" ${item.shape === 'stadium' ? 'selected' : ''}>${escHtml(t('st.cutout.shapeStadium'))}</option>
       </select>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
-        <select id="${axId}" class="c-select" aria-label="Patokan X">
-          <option value="left" ${item.anchorX === 'left' ? 'selected' : ''}>X: Kiri</option>
-          <option value="center" ${(!item.anchorX || item.anchorX === 'center') ? 'selected' : ''}>X: Tengah</option>
-          <option value="right" ${item.anchorX === 'right' ? 'selected' : ''}>X: Kanan</option>
+        <select id="${axId}" class="c-select" aria-label="Anchor X">
+          <option value="left" ${item.anchorX === 'left' ? 'selected' : ''}>${escHtml(t('st.cutout.xLeft'))}</option>
+          <option value="center" ${(!item.anchorX || item.anchorX === 'center') ? 'selected' : ''}>${escHtml(t('st.cutout.xCenter'))}</option>
+          <option value="right" ${item.anchorX === 'right' ? 'selected' : ''}>${escHtml(t('st.cutout.xRight'))}</option>
         </select>
-        <select id="${ayId}" class="c-select" aria-label="Patokan Y">
-          <option value="top" ${item.anchorY === 'top' ? 'selected' : ''}>Y: Atas</option>
-          <option value="center" ${(!item.anchorY || item.anchorY === 'center') ? 'selected' : ''}>Y: Tengah</option>
-          <option value="bottom" ${item.anchorY === 'bottom' ? 'selected' : ''}>Y: Bawah</option>
+        <select id="${ayId}" class="c-select" aria-label="Anchor Y">
+          <option value="top" ${item.anchorY === 'top' ? 'selected' : ''}>${escHtml(t('st.cutout.yTop'))}</option>
+          <option value="center" ${(!item.anchorY || item.anchorY === 'center') ? 'selected' : ''}>${escHtml(t('st.cutout.yCenter'))}</option>
+          <option value="bottom" ${item.anchorY === 'bottom' ? 'selected' : ''}>${escHtml(t('st.cutout.yBottom'))}</option>
         </select>
       </div>
     `;
@@ -3389,15 +5054,35 @@ function renderRightInspector() {
     });
     cfg.querySelector(`#${pnId}`).addEventListener('change', (e) => { item.panelId = e.target.value; refreshOutputsOnly(); });
     cfg.querySelector(`#${lyId}`).addEventListener('change', (e) => { item.layer = e.target.value; refreshOutputsOnly(); });
-    cfg.querySelector(`#${shId}`).addEventListener('change', (e) => { pushHistory(); item.shape = e.target.value; renderRightInspector(); refreshOutputsOnly(); });
+    cfg.querySelector(`#${shId}`).addEventListener('change', (e) => {
+      pushHistory();
+      const ns = e.target.value;
+      item.shape = ns;
+      if (ns === 'path' && !Array.isArray(item.segments)) {
+        item.segments = [
+          { kind: 'dir', dir: 'in', length: { mode: 'fixed', value: 14 }, radius: { mode: 'fixed', value: 4 }, bulge: { mode: 'fixed', value: 0 } },
+          { kind: 'dir', dir: 'forward', length: { mode: 'fixed', value: 24 }, radius: { mode: 'fixed', value: 4 }, bulge: { mode: 'fixed', value: 0 } },
+          { kind: 'dir', dir: 'out', length: { mode: 'fixed', value: 14 }, radius: { mode: 'fixed', value: 0 }, bulge: { mode: 'fixed', value: 0 } }
+        ];
+      } else if (ns === 'polyline' && !Array.isArray(item.points)) {
+        item.points = [
+          { xRule: { mode: 'fixed', value: -12 }, yRule: { mode: 'fixed', value: 0 }, rRule: { mode: 'fixed', value: 0 } },
+          { xRule: { mode: 'fixed', value: -12 }, yRule: { mode: 'fixed', value: 14 }, rRule: { mode: 'fixed', value: 5 } },
+          { xRule: { mode: 'fixed', value: 12 }, yRule: { mode: 'fixed', value: 14 }, rRule: { mode: 'fixed', value: 5 } },
+          { xRule: { mode: 'fixed', value: 12 }, yRule: { mode: 'fixed', value: 0 }, rRule: { mode: 'fixed', value: 0 } }
+        ];
+      }
+      renderRightInspector();
+      refreshOutputsOnly();
+    });
     cfg.querySelector(`#${axId}`).addEventListener('change', (e) => { item.anchorX = e.target.value; refreshOutputsOnly(); });
     cfg.querySelector(`#${ayId}`).addEventListener('change', (e) => { item.anchorY = e.target.value; refreshOutputsOnly(); });
     body.appendChild(cfg);
 
     const dimSec = document.createElement('div');
     dimSec.className = 'c-sec';
-    dimSec.appendChild(createSmartRuleRow({ label: 'Geser X', getRule: () => item.offsetXRule ?? 0, setRule: r => { item.offsetXRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
-    dimSec.appendChild(createSmartRuleRow({ label: 'Geser Y', getRule: () => item.offsetYRule ?? 0, setRule: r => { item.offsetYRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+    dimSec.appendChild(createSmartRuleRow({ label: t('st.cutout.offX'), getRule: () => item.offsetXRule ?? 0, setRule: r => { item.offsetXRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+    dimSec.appendChild(createSmartRuleRow({ label: t('st.cutout.offY'), getRule: () => item.offsetYRule ?? 0, setRule: r => { item.offsetYRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
 
     if (item.shape === 'line') {
       const lmId = nextUid('c-lm');
@@ -3405,8 +5090,8 @@ function renderRightInspector() {
       lmSel.id = lmId;
       lmSel.className = 'c-select';
       lmSel.innerHTML = `
-        <option value="angle" ${item.lineMode !== 'delta' ? 'selected' : ''}>Panjang + Sudut (°)</option>
-        <option value="delta" ${item.lineMode === 'delta' ? 'selected' : ''}>Geser (ΔX, ΔY)</option>
+        <option value="angle" ${item.lineMode !== 'delta' ? 'selected' : ''}>${escHtml(t('st.cutout.lineAngle'))}</option>
+        <option value="delta" ${item.lineMode === 'delta' ? 'selected' : ''}>${escHtml(t('st.cutout.lineDelta'))}</option>
       `;
       lmSel.addEventListener('change', (e) => { pushHistory(); item.lineMode = e.target.value; renderRightInspector(); refreshOutputsOnly(); });
       dimSec.appendChild(lmSel);
@@ -3415,19 +5100,149 @@ function renderRightInspector() {
         dimSec.appendChild(createSmartRuleRow({ label: 'ΔX', getRule: () => item.dxRule ?? 25, setRule: r => { item.dxRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
         dimSec.appendChild(createSmartRuleRow({ label: 'ΔY', getRule: () => item.dyRule ?? 0, setRule: r => { item.dyRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
       } else {
-        dimSec.appendChild(createSmartRuleRow({ label: 'Panjang', getRule: () => item.lengthRule ?? 30, setRule: r => { item.lengthRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
-        dimSec.appendChild(createSmartRuleRow({ label: 'Sudut', getRule: () => item.angleRule ?? 0, setRule: r => { item.angleRule = r; }, scope, extraVars: ['panelW', 'panelH'], unit: '°' }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.step.length'), getRule: () => item.lengthRule ?? 30, setRule: r => { item.lengthRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.step.angle'), getRule: () => item.angleRule ?? 0, setRule: r => { item.angleRule = r; }, scope, extraVars: ['panelW', 'panelH'], unit: '°' }));
       }
-      dimSec.appendChild(createSmartRuleRow({ label: 'Lengkungan', getRule: () => item.bulgeRule ?? 0, setRule: r => { item.bulgeRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+      dimSec.appendChild(createSmartRuleRow({ label: t('st.step.bulge'), getRule: () => item.bulgeRule ?? 0, setRule: r => { item.bulgeRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+    } else if (item.shape === 'path') {
+      const clsId = nextUid('c-cls');
+      const mirId = nextUid('c-mir');
+      const chkRow = document.createElement('div');
+      chkRow.style.display = 'flex';
+      chkRow.style.gap = '12px';
+      chkRow.innerHTML = `
+        <label class="c-check-row" for="${clsId}">
+          <input type="checkbox" class="st-check" id="${clsId}" ${item.close ? 'checked' : ''}>
+          <span>${escHtml(t('st.common.closePath'))}</span>
+        </label>
+        <label class="c-check-row" for="${mirId}">
+          <input type="checkbox" class="st-check" id="${mirId}" ${item.mirrorX ? 'checked' : ''}>
+          <span>${escHtml(t('st.common.mirrorLR'))}</span>
+        </label>
+      `;
+      chkRow.querySelector(`#${clsId}`).addEventListener('change', (e) => { pushHistory(); item.close = e.target.checked; refreshOutputsOnly(); });
+      chkRow.querySelector(`#${mirId}`).addEventListener('change', (e) => { pushHistory(); item.mirrorX = e.target.checked; refreshOutputsOnly(); });
+      dimSec.appendChild(chkRow);
+      if (item.close) {
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.startR'), getRule: () => item.startRadiusRule ?? 0, setRule: r => { item.startRadiusRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+      }
+      if (!Array.isArray(item.segments)) item.segments = [];
+      renderCustomPathStepsEditor({
+        container: dimSec,
+        segments: item.segments,
+        scope,
+        extraVars: ['panelW', 'panelH'],
+        allowAnchor: false,
+        axisBUp: false,
+        keyPrefix: `cut:${item.id}`
+      });
+    } else if (item.shape === 'polyline') {
+      const clsId = nextUid('c-pcls');
+      const mirId = nextUid('c-pmir');
+      const chkRow = document.createElement('div');
+      chkRow.style.display = 'flex';
+      chkRow.style.gap = '12px';
+      chkRow.innerHTML = `
+        <label class="c-check-row" for="${clsId}">
+          <input type="checkbox" class="st-check" id="${clsId}" ${item.close ? 'checked' : ''}>
+          <span>${escHtml(t('st.common.closePath'))}</span>
+        </label>
+        <label class="c-check-row" for="${mirId}">
+          <input type="checkbox" class="st-check" id="${mirId}" ${item.mirrorX ? 'checked' : ''}>
+          <span>${escHtml(t('st.common.mirrorLR'))}</span>
+        </label>
+      `;
+      chkRow.querySelector(`#${clsId}`).addEventListener('change', (e) => { pushHistory(); item.close = e.target.checked; refreshOutputsOnly(); });
+      chkRow.querySelector(`#${mirId}`).addEventListener('change', (e) => { pushHistory(); item.mirrorX = e.target.checked; refreshOutputsOnly(); });
+      dimSec.appendChild(chkRow);
+      if (!Array.isArray(item.points)) item.points = [];
+      renderPolylinePointsEditor({
+        container: dimSec,
+        points: item.points,
+        scope,
+        extraVars: ['panelW', 'panelH'],
+        xKey: 'xRule',
+        yKey: 'yRule',
+        xLabel: 'X',
+        yLabel: 'Y'
+      });
+    } else if (item.shape === 'hook_tab' || item.shape === 'lock_slot' || item.shape === 'u_cut') {
+      const orId = nextUid('c-or');
+      const mirId = nextUid('c-pmir');
+      const curOrient = item.orient || (item.shape === 'lock_slot' ? 'left' : 'down');
+      const optRow = document.createElement('div');
+      optRow.style.display = 'flex';
+      optRow.style.alignItems = 'center';
+      optRow.style.justifyContent = 'space-between';
+      optRow.style.gap = '6px';
+      optRow.innerHTML = `
+        <select id="${orId}" class="c-select" style="flex:1;" aria-label="Orientation">
+          <option value="down" ${curOrient === 'down' ? 'selected' : ''}>${escHtml(t('st.cutout.orientDown'))}</option>
+          <option value="up" ${curOrient === 'up' ? 'selected' : ''}>${escHtml(t('st.cutout.orientUp'))}</option>
+          <option value="left" ${curOrient === 'left' ? 'selected' : ''}>${escHtml(t('st.cutout.orientLeft'))}</option>
+          <option value="right" ${curOrient === 'right' ? 'selected' : ''}>${escHtml(t('st.cutout.orientRight'))}</option>
+        </select>
+        <label class="c-check-row" for="${mirId}">
+          <input type="checkbox" class="st-check" id="${mirId}" ${item.mirrorX ? 'checked' : ''}>
+          <span>${escHtml(t('st.common.mirrorX'))}</span>
+        </label>
+      `;
+      optRow.querySelector(`#${orId}`).addEventListener('change', (e) => { pushHistory(); item.orient = e.target.value; refreshOutputsOnly(); });
+      optRow.querySelector(`#${mirId}`).addEventListener('change', (e) => { pushHistory(); item.mirrorX = e.target.checked; refreshOutputsOnly(); });
+      dimSec.appendChild(optRow);
+
+      if (item.shape === 'hook_tab') {
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.hookW'), getRule: () => item.widthRule ?? 20, setRule: r => { item.widthRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.hookD'), getRule: () => item.depthRule ?? 22, setRule: r => { item.depthRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.bevel45'), getRule: () => item.bevelRule ?? 2, setRule: r => { item.bevelRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.headR'), getRule: () => item.radiusRule ?? 7.5, setRule: r => { item.radiusRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+      } else if (item.shape === 'lock_slot') {
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.slotLen'), getRule: () => item.spanRule ?? 25, setRule: r => { item.spanRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.slotD'), getRule: () => item.depthRule ?? 3, setRule: r => { item.depthRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.mouthBevel'), getRule: () => item.bevelRule ?? 3, setRule: r => { item.bevelRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.cornerR'), getRule: () => item.radiusRule ?? 2, setRule: r => { item.radiusRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+      } else {
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.uW'), getRule: () => item.widthRule ?? 22, setRule: r => { item.widthRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.uD'), getRule: () => item.depthRule ?? 14, setRule: r => { item.depthRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.ef.uR'), getRule: () => item.radiusRule ?? 11, setRule: r => { item.radiusRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+      }
+
+      const convBtn = document.createElement('button');
+      convBtn.type = 'button';
+      convBtn.className = 'st-icon-btn st-icon-btn--outlined';
+      convBtn.textContent = t('st.ef.convertCustom');
+      convBtn.addEventListener('click', () => {
+        pushHistory();
+        const cIdx = (blueprint.cutouts || []).findIndex(c => c.id === item.id);
+        if (cIdx >= 0) {
+          blueprint.cutouts[cIdx] = convertCutoutPresetToPath(item);
+          expandedPathStepKey = `cut:${item.id}:0`;
+          renderRightInspector();
+          refreshOutputsOnly();
+        }
+      });
+      dimSec.appendChild(convBtn);
     } else if (item.shape === 'circle') {
-      dimSec.appendChild(createSmartRuleRow({ label: 'Diameter', getRule: () => item.diameterRule ?? 16, setRule: r => { item.diameterRule = r; }, scope }));
+      dimSec.appendChild(createSmartRuleRow({ label: t('st.cutout.dia'), getRule: () => item.diameterRule ?? 16, setRule: r => { item.diameterRule = r; }, scope }));
     } else {
-      dimSec.appendChild(createSmartRuleRow({ label: 'Lebar', getRule: () => item.wRule ?? 40, setRule: r => { item.wRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
-      dimSec.appendChild(createSmartRuleRow({ label: 'Tinggi', getRule: () => item.hRule ?? 25, setRule: r => { item.hRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+      dimSec.appendChild(createSmartRuleRow({ label: t('st.cutout.w'), getRule: () => item.wRule ?? 40, setRule: r => { item.wRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
+      dimSec.appendChild(createSmartRuleRow({ label: t('st.cutout.h'), getRule: () => item.hRule ?? 25, setRule: r => { item.hRule = r; }, scope, extraVars: ['panelW', 'panelH'] }));
       if (item.shape === 'rect') {
-        dimSec.appendChild(createSmartRuleRow({ label: 'Radius r', getRule: () => item.radiusRule ?? 3, setRule: r => { item.radiusRule = r; }, scope }));
+        dimSec.appendChild(createSmartRuleRow({ label: t('st.pts.radius'), getRule: () => item.radiusRule ?? 3, setRule: r => { item.radiusRule = r; }, scope }));
       }
     }
+    const getCutoutScope = () => ({ ...buildEvaluationScope(blueprint, liveValues), ...getPanelLiveDims(item.panelId) });
+    dimSec.appendChild(createConditionRow({
+      label: t('st.common.activeIf'),
+      getCond: () => item.enabledWhen || '',
+      setCond: v => {
+        if (v) item.enabledWhen = v;
+        else delete item.enabledWhen;
+      },
+      getScope: getCutoutScope,
+      extraVars: ['panelW', 'panelH'],
+      placeholder: getLang() === 'id' ? 'opsional, mis. L >= 120' : 'optional, e.g. L >= 120'
+    }));
     body.appendChild(dimSec);
     return;
   }
@@ -3440,7 +5255,24 @@ function renderRightInspector() {
   if (!targetEdge.ownerEdges[targetEdge.edgeKey]) {
     targetEdge.ownerEdges[targetEdge.edgeKey] = { type: 'none' };
   }
-  const att = targetEdge.ownerEdges[targetEdge.edgeKey];
+  const baseAtt = targetEdge.ownerEdges[targetEdge.edgeKey];
+  if (selectedEdgeBranch.panelId !== targetEdge.panelId || selectedEdgeBranch.edgeKey !== targetEdge.edgeKey) {
+    selectedEdgeBranch = { panelId: targetEdge.panelId, edgeKey: targetEdge.edgeKey, caseId: null };
+  }
+  const casesList = Array.isArray(baseAtt.cases) ? baseAtt.cases : [];
+  if (selectedEdgeBranch.caseId && !casesList.some((c, idx) => (c.id || `case_${idx}`) === selectedEdgeBranch.caseId)) {
+    selectedEdgeBranch.caseId = null;
+  }
+
+  const getEdgeScope = () => ({
+    ...buildEvaluationScope(blueprint, liveValues),
+    edgeLen: getEdgeLiveLen(targetEdge.panelId, targetEdge.edgeKey)
+  });
+  const edgeScope = getEdgeScope();
+  const activeCase = selectedEdgeBranch.caseId
+    ? casesList.find((c, idx) => (c.id || `case_${idx}`) === selectedEdgeBranch.caseId) || null
+    : null;
+  const att = activeCase ? activeCase.edge : baseAtt;
 
   if (titleEl) titleEl.textContent = `${targetEdge.panelName} · ${getSideLabel(targetEdge.edgeKey)}`;
   if (copyBtn) {
@@ -3449,20 +5281,222 @@ function renderRightInspector() {
   }
   if (edgeTabs) edgeTabs.hidden = false;
 
-  // Mode Selector always visible at top of Edge Inspector
+  // Conditional Branch Switcher (IF / ELSE)
+  const branchCard = document.createElement('div');
+  branchCard.className = 'c-sec';
+  const branchHead = document.createElement('div');
+  branchHead.className = 'c-sec-head';
+  branchHead.innerHTML = `<span class="c-sec-title">${escHtml(t('st.branch.head'))}</span>`;
+  const addBranchBtn = document.createElement('button');
+  addBranchBtn.type = 'button';
+  addBranchBtn.className = 'st-icon-btn st-icon-btn--outlined';
+  addBranchBtn.style.minBlockSize = '22px';
+  addBranchBtn.innerHTML = `${STUDIO_ICONS.plus}<span>${escHtml(t('st.branch.add'))}</span>`;
+  addBranchBtn.addEventListener('click', () => {
+    pushHistory();
+    if (!Array.isArray(baseAtt.cases)) baseAtt.cases = [];
+    const newCase = {
+      id: nextUid('case'),
+      name: t('st.branch.defaultName', { idx: baseAtt.cases.length + 1 }),
+      when: 'edgeLen >= 100',
+      edge: cloneEdgeWithoutCases(baseAtt)
+    };
+    baseAtt.cases.push(newCase);
+    selectedEdgeBranch = { panelId: targetEdge.panelId, edgeKey: targetEdge.edgeKey, caseId: newCase.id };
+    expandedStepIdx = 0;
+    renderLeftDrawer();
+    renderRightInspector();
+    refreshOutputsOnly();
+  });
+  branchHead.appendChild(addBranchBtn);
+  branchCard.appendChild(branchHead);
+
+  if (casesList.length > 0) {
+    const bList = document.createElement('div');
+    bList.className = 'branch-list';
+
+    casesList.forEach((cItem, cIdx) => {
+      const cId = cItem.id || `case_${cIdx}`;
+      if (!cItem.id) cItem.id = cId;
+      const isEditing = selectedEdgeBranch.caseId === cId;
+
+      const row = document.createElement('div');
+      row.className = `branch-row ${isEditing ? 'is-editing' : ''}`;
+
+      const selBtn = document.createElement('button');
+      selBtn.type = 'button';
+      selBtn.className = 'branch-select-btn';
+      selBtn.innerHTML = `
+        <span class="branch-tag">IF</span>
+        <span class="branch-select-text">
+          <span class="branch-name">${escHtml(cItem.name || t('st.branch.defaultName', { idx: cIdx + 1 }))}</span>
+          <span class="branch-cond">${escHtml(cItem.when || t('st.common.empty'))}</span>
+        </span>
+      `;
+      selBtn.addEventListener('click', () => {
+        selectedEdgeBranch = { panelId: targetEdge.panelId, edgeKey: targetEdge.edgeKey, caseId: cId };
+        expandedStepIdx = 0;
+        renderRightInspector();
+      });
+
+      const liveSpan = document.createElement('span');
+      liveSpan.className = 'branch-live';
+      liveSpan.dataset.role = 'live-eval';
+      liveSpan._refreshLive = () => {
+        const res = resolveEdgeAttachment(baseAtt, getEdgeScope());
+        const activeNow = res.matchedCaseId === cId;
+        liveSpan.textContent = activeNow ? t('st.common.active') : '—';
+        liveSpan.classList.toggle('is-active', activeNow);
+      };
+      liveSpan._refreshLive();
+
+      const upB = document.createElement('button');
+      upB.type = 'button';
+      upB.className = 'st-icon-btn';
+      upB.style.minInlineSize = '20px';
+      upB.style.minBlockSize = '20px';
+      upB.style.padding = '0';
+      upB.setAttribute('aria-disabled', String(cIdx === 0));
+      upB.title = t('st.common.up');
+      upB.innerHTML = STUDIO_ICONS.moveUp;
+      upB.addEventListener('click', () => {
+        if (cIdx === 0) return;
+        pushHistory();
+        [baseAtt.cases[cIdx - 1], baseAtt.cases[cIdx]] = [baseAtt.cases[cIdx], baseAtt.cases[cIdx - 1]];
+        renderRightInspector();
+        refreshOutputsOnly();
+      });
+
+      const dnB = document.createElement('button');
+      dnB.type = 'button';
+      dnB.className = 'st-icon-btn';
+      dnB.style.minInlineSize = '20px';
+      dnB.style.minBlockSize = '20px';
+      dnB.style.padding = '0';
+      dnB.setAttribute('aria-disabled', String(cIdx === casesList.length - 1));
+      dnB.title = t('st.common.down');
+      dnB.innerHTML = STUDIO_ICONS.moveDown;
+      dnB.addEventListener('click', () => {
+        if (cIdx === casesList.length - 1) return;
+        pushHistory();
+        [baseAtt.cases[cIdx + 1], baseAtt.cases[cIdx]] = [baseAtt.cases[cIdx], baseAtt.cases[cIdx + 1]];
+        renderRightInspector();
+        refreshOutputsOnly();
+      });
+
+      const delB = document.createElement('button');
+      delB.type = 'button';
+      delB.className = 'st-icon-btn';
+      delB.style.minInlineSize = '20px';
+      delB.style.minBlockSize = '20px';
+      delB.style.padding = '0';
+      delB.title = t('st.branch.delTitle');
+      delB.innerHTML = STUDIO_ICONS.trash;
+      delB.addEventListener('click', () => {
+        pushHistory();
+        baseAtt.cases.splice(cIdx, 1);
+        if (baseAtt.cases.length === 0) delete baseAtt.cases;
+        if (selectedEdgeBranch.caseId === cId) {
+          selectedEdgeBranch.caseId = null;
+        }
+        renderLeftDrawer();
+        renderRightInspector();
+        refreshOutputsOnly();
+      });
+
+      row.appendChild(selBtn);
+      row.appendChild(liveSpan);
+      row.appendChild(upB);
+      row.appendChild(dnB);
+      row.appendChild(delB);
+      bList.appendChild(row);
+    });
+
+    // ELSE (Default) row
+    const elseRow = document.createElement('div');
+    elseRow.className = `branch-row ${!activeCase ? 'is-editing' : ''}`;
+    const elseBtn = document.createElement('button');
+    elseBtn.type = 'button';
+    elseBtn.className = 'branch-select-btn';
+    elseBtn.innerHTML = `
+      <span class="branch-tag">ELSE</span>
+      <span class="branch-select-text">
+        <span class="branch-name">${escHtml(t('st.branch.elseName'))}</span>
+        <span class="branch-cond">${escHtml(getEdgeTypeShort(baseAtt.type || 'none'))}</span>
+      </span>
+    `;
+    elseBtn.addEventListener('click', () => {
+      selectedEdgeBranch = { panelId: targetEdge.panelId, edgeKey: targetEdge.edgeKey, caseId: null };
+      expandedStepIdx = 0;
+      renderRightInspector();
+    });
+
+    const elseLive = document.createElement('span');
+    elseLive.className = 'branch-live';
+    elseLive.dataset.role = 'live-eval';
+    elseLive._refreshLive = () => {
+      const res = resolveEdgeAttachment(baseAtt, getEdgeScope());
+      const activeNow = res.matchedCaseId === null && !res.disabled;
+      elseLive.textContent = activeNow ? t('st.common.active') : '—';
+      elseLive.classList.toggle('is-active', activeNow);
+    };
+    elseLive._refreshLive();
+
+    elseRow.appendChild(elseBtn);
+    elseRow.appendChild(elseLive);
+    bList.appendChild(elseRow);
+    branchCard.appendChild(bList);
+
+    if (activeCase) {
+      const cNameId = nextUid('case-nm');
+      const nameRow = document.createElement('div');
+      nameRow.className = 'cond-row';
+      nameRow.innerHTML = `
+        <label for="${cNameId}" class="smart-lbl">${escHtml(t('st.branch.nameLbl'))}</label>
+        <input type="text" id="${cNameId}" class="c-input" value="${escHtml(activeCase.name || '')}" placeholder="e.g. 2 Hooks (Large)">
+      `;
+      nameRow.querySelector('input').addEventListener('input', (e) => {
+        activeCase.name = e.target.value;
+        const editingBtn = branchCard.querySelector('.branch-row.is-editing .branch-name');
+        if (editingBtn) editingBtn.textContent = activeCase.name || t('st.branch.nameDefault');
+      });
+      branchCard.appendChild(nameRow);
+
+      branchCard.appendChild(createConditionRow({
+        label: t('st.branch.whenLbl'),
+        getCond: () => activeCase.when ?? '',
+        setCond: v => {
+          activeCase.when = v;
+          const editingCond = branchCard.querySelector('.branch-row.is-editing .branch-cond');
+          if (editingCond) editingCond.textContent = v || t('st.common.empty');
+        },
+        getScope: getEdgeScope,
+        extraVars: ['edgeLen'],
+        placeholder: 'e.g. edgeLen >= 100'
+      }));
+    }
+  } else {
+    const bHint = document.createElement('p');
+    bHint.className = 'c-hint';
+    bHint.textContent = t('st.branch.hint');
+    branchCard.appendChild(bHint);
+  }
+  body.appendChild(branchCard);
+
+  // Mode Selector always visible at top of active branch
   const modeCard = document.createElement('div');
   modeCard.className = 'c-sec';
   const modeId = nextUid('ed-mode');
   modeCard.innerHTML = `
-    <select id="${modeId}" class="c-select" aria-label="Mode bentuk sisi">
-      <option value="none" ${(!att.type || att.type === 'none') ? 'selected' : ''}>Potong Lurus (Tanpa Flap)</option>
-      <option value="custom" ${att.type === 'custom' ? 'selected' : ''}>Buat Garis Sendiri (Custom)</option>
-      <option value="arch_flap" ${att.type === 'arch_flap' ? 'selected' : ''}>Preset: Busur Lengkung (Box Kebab)</option>
-      <option value="tuck_end" ${att.type === 'tuck_end' ? 'selected' : ''}>Preset: Tuck Lid + Lidah</option>
-      <option value="dust_stepped" ${att.type === 'dust_stepped' ? 'selected' : ''}>Preset: Dust Flap Stepped</option>
-      <option value="dust_tapered" ${att.type === 'dust_tapered' ? 'selected' : ''}>Preset: Dust Flap Miring</option>
-      <option value="glue" ${att.type === 'glue' ? 'selected' : ''}>Preset: Glue Flap (Lem)</option>
-      <option value="rect_flap" ${att.type === 'rect_flap' ? 'selected' : ''}>Preset: Flap Persegi</option>
+    <select id="${modeId}" class="c-select" aria-label="Edge mode">
+      <option value="none" ${(!att.type || att.type === 'none') ? 'selected' : ''}>${escHtml(t('st.edgeOpt.none'))}</option>
+      <option value="custom" ${att.type === 'custom' ? 'selected' : ''}>${escHtml(t('st.edgeOpt.custom'))}</option>
+      <option value="arch_flap" ${att.type === 'arch_flap' ? 'selected' : ''}>${escHtml(t('st.edgeOpt.arch_flap'))}</option>
+      <option value="tuck_end" ${att.type === 'tuck_end' ? 'selected' : ''}>${escHtml(t('st.edgeOpt.tuck_end'))}</option>
+      <option value="dust_stepped" ${att.type === 'dust_stepped' ? 'selected' : ''}>${escHtml(t('st.edgeOpt.dust_stepped'))}</option>
+      <option value="dust_tapered" ${att.type === 'dust_tapered' ? 'selected' : ''}>${escHtml(t('st.edgeOpt.dust_tapered'))}</option>
+      <option value="glue" ${att.type === 'glue' ? 'selected' : ''}>${escHtml(t('st.edgeOpt.glue'))}</option>
+      <option value="rect_flap" ${att.type === 'rect_flap' ? 'selected' : ''}>${escHtml(t('st.edgeOpt.rect_flap'))}</option>
     </select>
   `;
   modeCard.querySelector(`#${modeId}`).addEventListener('change', (e) => {
@@ -3549,7 +5583,14 @@ function renderRightInspector() {
         insetRule: normalizeRule(0)
       };
     }
-    targetEdge.ownerEdges[targetEdge.edgeKey] = nextAtt;
+    if (activeCase) {
+      activeCase.edge = nextAtt;
+    } else {
+      if (Array.isArray(baseAtt.cases) && baseAtt.cases.length > 0) {
+        nextAtt.cases = baseAtt.cases;
+      }
+      targetEdge.ownerEdges[targetEdge.edgeKey] = nextAtt;
+    }
     renderLeftDrawer();
     renderRightInspector();
     refreshOutputsOnly();
@@ -3559,14 +5600,14 @@ function renderRightInspector() {
   if (!att.type || att.type === 'none') {
     const empty = document.createElement('p');
     empty.className = 'c-hint';
-    empty.textContent = 'Sisi berupa garis potong lurus. Pilih mode di atas untuk menambah flap atau gambar garis custom.';
+    empty.textContent = t('st.edge.emptyHint');
     body.appendChild(empty);
     return;
   }
 
   // SUB-TAB: GARIS LIPAT
   if (inspectorEdgeTab === 'fold') {
-    renderEdgeFoldSubTab(body, att, scope);
+    renderEdgeFoldSubTab(body, att, edgeScope, getEdgeScope);
     return;
   }
 
@@ -3574,8 +5615,8 @@ function renderRightInspector() {
   if (att.type === 'arch_flap') {
     const sec = document.createElement('div');
     sec.className = 'c-sec';
-    sec.appendChild(createSmartRuleRow({ label: 'Tinggi Busur', getRule: () => att.heightRule ?? '0.5 * H', setRule: r => { att.heightRule = r; }, scope, extraVars: ['edgeLen'] }));
-    sec.appendChild(createSmartRuleRow({ label: 'Mundur Pangkal', getRule: () => att.insetRule ?? 0, setRule: r => { att.insetRule = r; }, scope, extraVars: ['edgeLen'] }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.edge.archH'), getRule: () => att.heightRule ?? '0.5 * H', setRule: r => { att.heightRule = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.edge.archInset'), getRule: () => att.insetRule ?? 0, setRule: r => { att.insetRule = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
     body.appendChild(sec);
     return;
   }
@@ -3586,23 +5627,23 @@ function renderRightInspector() {
     sec.className = 'c-sec';
     sec.appendChild(
       createSmartRuleRow({
-        label: isGlue ? 'Lebar Lem' : 'Tinggi Flap',
+        label: isGlue ? (getLang() === 'id' ? 'Lebar Lem' : 'Glue Width') : (getLang() === 'id' ? 'Tinggi Flap' : 'Flap Height'),
         getRule: () => (isGlue ? (att.widthRule ?? 15) : (att.heightRule ?? 25)),
         setRule: r => { if (isGlue) att.widthRule = r; else att.heightRule = r; },
-        scope,
+        scope: edgeScope,
         extraVars: ['edgeLen']
       })
     );
     sec.appendChild(
       createSmartRuleRow({
-        label: 'Sudut Miring',
+        label: t('st.edge.slopeAngle'),
         getRule: () => (isGlue ? (att.angleRule ?? 15) : (att.taperAngleRule ?? 0)),
         setRule: r => { if (isGlue) att.angleRule = r; else att.taperAngleRule = r; },
-        scope,
+        scope: edgeScope,
         unit: '°'
       })
     );
-    sec.appendChild(createSmartRuleRow({ label: 'Radius r', getRule: () => att.cornerRadiusRule ?? 0, setRule: r => { att.cornerRadiusRule = r; }, scope }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.pts.radius'), getRule: () => att.cornerRadiusRule ?? 0, setRule: r => { att.cornerRadiusRule = r; }, scope: edgeScope }));
     body.appendChild(sec);
     return;
   }
@@ -3610,10 +5651,10 @@ function renderRightInspector() {
   if (att.type === 'tuck_end') {
     const sec = document.createElement('div');
     sec.className = 'c-sec';
-    sec.appendChild(createSmartRuleRow({ label: 'Tutup (Lid)', getRule: () => att.lidDepthRule ?? 'W - 0.75', setRule: r => { att.lidDepthRule = r; }, scope, extraVars: ['edgeLen'] }));
-    sec.appendChild(createSmartRuleRow({ label: 'Lidah (T)', getRule: () => att.tongueDepthRule ?? 16, setRule: r => { att.tongueDepthRule = r; }, scope, extraVars: ['edgeLen'] }));
-    sec.appendChild(createSmartRuleRow({ label: 'Radius Lidah', getRule: () => att.tongueRadiusRule ?? 8, setRule: r => { att.tongueRadiusRule = r; }, scope }));
-    sec.appendChild(createSmartRuleRow({ label: 'Clearance', getRule: () => att.boardClearanceRule ?? 'board', setRule: r => { att.boardClearanceRule = r; }, scope }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.edge.lidDepth'), getRule: () => att.lidDepthRule ?? 'W - 0.75', setRule: r => { att.lidDepthRule = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.edge.tongueDepth'), getRule: () => att.tongueDepthRule ?? 16, setRule: r => { att.tongueDepthRule = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.edge.tongueR'), getRule: () => att.tongueRadiusRule ?? 8, setRule: r => { att.tongueRadiusRule = r; }, scope: edgeScope }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.edge.clearance'), getRule: () => att.boardClearanceRule ?? 'board', setRule: r => { att.boardClearanceRule = r; }, scope: edgeScope }));
 
     const chkS = nextUid('tk-slit');
     const chkN = nextUid('tk-ntc');
@@ -3622,18 +5663,18 @@ function renderRightInspector() {
     optDiv.style.flexDirection = 'column';
     optDiv.style.gap = '4px';
     optDiv.innerHTML = `
-      <label class="c-check-row" for="${chkS}"><input type="checkbox" class="st-check" id="${chkS}" ${att.hasLockSlits ? 'checked' : ''}><span>Sobekan Lock Slit</span></label>
-      <label class="c-check-row" for="${chkN}"><input type="checkbox" class="st-check" id="${chkN}" ${att.hasThumbNotch ? 'checked' : ''}><span>Cekungan Thumb Notch</span></label>
+      <label class="c-check-row" for="${chkS}"><input type="checkbox" class="st-check" id="${chkS}" ${att.hasLockSlits ? 'checked' : ''}><span>${escHtml(t('st.edge.lockSlits'))}</span></label>
+      <label class="c-check-row" for="${chkN}"><input type="checkbox" class="st-check" id="${chkN}" ${att.hasThumbNotch ? 'checked' : ''}><span>${escHtml(t('st.edge.thumbNotch'))}</span></label>
     `;
     optDiv.querySelector(`#${chkS}`).addEventListener('change', (e) => { pushHistory(); att.hasLockSlits = e.target.checked; renderRightInspector(); refreshOutputsOnly(); });
     optDiv.querySelector(`#${chkN}`).addEventListener('change', (e) => { pushHistory(); att.hasThumbNotch = e.target.checked; renderRightInspector(); refreshOutputsOnly(); });
     sec.appendChild(optDiv);
 
     if (att.hasLockSlits) {
-      sec.appendChild(createSmartRuleRow({ label: 'Panjang Slit', getRule: () => att.slitLenRule ?? 8, setRule: r => { att.slitLenRule = r; }, scope }));
+      sec.appendChild(createSmartRuleRow({ label: t('st.edge.slitLen'), getRule: () => att.slitLenRule ?? 8, setRule: r => { att.slitLenRule = r; }, scope: edgeScope }));
     }
     if (att.hasThumbNotch) {
-      sec.appendChild(createSmartRuleRow({ label: 'Radius Notch', getRule: () => att.notchRadiusRule ?? 8, setRule: r => { att.notchRadiusRule = r; }, scope }));
+      sec.appendChild(createSmartRuleRow({ label: t('st.edge.notchR'), getRule: () => att.notchRadiusRule ?? 8, setRule: r => { att.notchRadiusRule = r; }, scope: edgeScope }));
     }
     body.appendChild(sec);
     return;
@@ -3644,20 +5685,20 @@ function renderRightInspector() {
     sec.className = 'c-sec';
     const oId = nextUid('d-ori');
     sec.innerHTML = `
-      <select id="${oId}" class="c-select" aria-label="Arah hadap kuping">
-        <option value="left_inner" ${att.orientation === 'left_inner' ? 'selected' : ''}>Hadap Kiri</option>
-        <option value="right_inner" ${att.orientation === 'right_inner' ? 'selected' : ''}>Hadap Kanan</option>
-        <option value="symmetric" ${att.orientation === 'symmetric' ? 'selected' : ''}>Simetris</option>
+      <select id="${oId}" class="c-select" aria-label="Orientation">
+        <option value="left_inner" ${att.orientation === 'left_inner' ? 'selected' : ''}>${escHtml(t('st.edge.faceLeft'))}</option>
+        <option value="right_inner" ${att.orientation === 'right_inner' ? 'selected' : ''}>${escHtml(t('st.edge.faceRight'))}</option>
+        <option value="symmetric" ${att.orientation === 'symmetric' ? 'selected' : ''}>${escHtml(t('st.edge.symmetric'))}</option>
       </select>
     `;
     sec.querySelector(`#${oId}`).addEventListener('change', (e) => { pushHistory(); att.orientation = e.target.value; refreshOutputsOnly(); });
-    sec.appendChild(createSmartRuleRow({ label: 'Tinggi Kuping', getRule: () => att.heightRule ?? '0.5 * W', setRule: r => { att.heightRule = r; }, scope, extraVars: ['edgeLen'] }));
-    sec.appendChild(createSmartRuleRow({ label: 'Radius r', getRule: () => att.cornerRadiusRule ?? 5, setRule: r => { att.cornerRadiusRule = r; }, scope }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.edge.earH'), getRule: () => att.heightRule ?? '0.5 * W', setRule: r => { att.heightRule = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
+    sec.appendChild(createSmartRuleRow({ label: t('st.pts.radius'), getRule: () => att.cornerRadiusRule ?? 5, setRule: r => { att.cornerRadiusRule = r; }, scope: edgeScope }));
     if (att.type === 'dust_stepped') {
-      sec.appendChild(createSmartRuleRow({ label: 'Pundak Step', getRule: () => att.stepRule ?? 6, setRule: r => { att.stepRule = r; }, scope }));
-      sec.appendChild(createSmartRuleRow({ label: 'Sudut Luar', getRule: () => att.slopeAngleRule ?? 77, setRule: r => { att.slopeAngleRule = r; }, scope, unit: '°' }));
+      sec.appendChild(createSmartRuleRow({ label: t('st.edge.stepShoulder'), getRule: () => att.stepRule ?? 6, setRule: r => { att.stepRule = r; }, scope: edgeScope }));
+      sec.appendChild(createSmartRuleRow({ label: t('st.edge.outerAngle'), getRule: () => att.slopeAngleRule ?? 77, setRule: r => { att.slopeAngleRule = r; }, scope: edgeScope, unit: '°' }));
     } else {
-      sec.appendChild(createSmartRuleRow({ label: 'Sudut Miring', getRule: () => att.angleRule ?? 13, setRule: r => { att.angleRule = r; }, scope, unit: '°' }));
+      sec.appendChild(createSmartRuleRow({ label: t('st.edge.slopeAngle'), getRule: () => att.angleRule ?? 13, setRule: r => { att.angleRule = r; }, scope: edgeScope, unit: '°' }));
     }
     body.appendChild(sec);
     return;
@@ -3677,8 +5718,8 @@ function renderRightInspector() {
   mirBtn.type = 'button';
   mirBtn.className = 'st-icon-btn st-icon-btn--outlined';
   mirBtn.setAttribute('aria-pressed', String(Boolean(att.mirror)));
-  mirBtn.title = 'Mirror Simetris Kiri & Kanan';
-  mirBtn.innerHTML = `${STUDIO_ICONS.mirror}<span>Mirror</span>`;
+  mirBtn.title = t('st.edge.mirrorSymTitle');
+  mirBtn.innerHTML = `${STUDIO_ICONS.mirror}<span>${escHtml(t('st.common.mirror'))}</span>`;
   mirBtn.addEventListener('click', () => {
     pushHistory();
     att.mirror = !att.mirror;
@@ -3689,7 +5730,7 @@ function renderRightInspector() {
   const addSegBtn = document.createElement('button');
   addSegBtn.type = 'button';
   addSegBtn.className = 'st-icon-btn st-icon-btn--accent';
-  addSegBtn.innerHTML = `${STUDIO_ICONS.plus}<span>Langkah</span>`;
+  addSegBtn.innerHTML = `${STUDIO_ICONS.plus}<span>${escHtml(t('st.edge.addStep'))}</span>`;
   addSegBtn.addEventListener('click', () => {
     pushHistory();
     att.segments.push({
@@ -3706,7 +5747,48 @@ function renderRightInspector() {
   topBar.appendChild(mirBtn);
   topBar.appendChild(addSegBtn);
   barSec.appendChild(topBar);
-  barSec.appendChild(createSmartRuleRow({ label: 'Start Inset', getRule: () => att.startInset ?? 0, setRule: r => { att.startInset = r; }, scope, extraVars: ['edgeLen'] }));
+
+  // Origin direction toggle: A -> B (default) or B <- A (end)
+  const originRow = document.createElement('div');
+  originRow.style.display = 'flex';
+  originRow.style.alignItems = 'center';
+  originRow.style.justifyContent = 'space-between';
+  originRow.style.gap = '6px';
+  const originLbl = document.createElement('span');
+  originLbl.className = 'c-sec-title';
+  originLbl.textContent = t('st.edge.originLbl');
+  const originSeg = document.createElement('div');
+  originSeg.className = 'k-seg';
+  originSeg.setAttribute('role', 'group');
+  originSeg.setAttribute('aria-label', t('st.edge.originAria'));
+  const isEnd = att.origin === 'end';
+  const mkOriginBtn = (val, label, title) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `k-seg-btn ${(val === 'end') === isEnd ? 'is-active' : ''}`;
+    b.setAttribute('aria-pressed', String((val === 'end') === isEnd));
+    b.style.padding = '3px 8px';
+    b.style.fontSize = '10.5px';
+    b.title = title;
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      if ((val === 'end') === isEnd) return;
+      pushHistory();
+      if (val === 'end') att.origin = 'end';
+      else delete att.origin;
+      renderRightInspector();
+      refreshOutputsOnly();
+      showToast(val === 'end' ? t('st.toast.originEnd') : t('st.toast.originStart'));
+    });
+    return b;
+  };
+  originSeg.appendChild(mkOriginBtn('start', 'A → B', 's = 0'));
+  originSeg.appendChild(mkOriginBtn('end', 'B ← A', 's = edgeLen'));
+  originRow.appendChild(originLbl);
+  originRow.appendChild(originSeg);
+  barSec.appendChild(originRow);
+
+  barSec.appendChild(createSmartRuleRow({ label: isEnd ? t('st.edge.insetFromB') : t('st.ef.startInset'), getRule: () => att.startInset ?? 0, setRule: r => { att.startInset = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
   body.appendChild(barSec);
 
   att.segments.forEach((seg, sIdx) => {
@@ -3720,7 +5802,7 @@ function renderRightInspector() {
     const sumBtn = document.createElement('button');
     sumBtn.type = 'button';
     sumBtn.className = 'step-summary-btn';
-    sumBtn.textContent = describeCustomStepSummary(seg, sIdx, scope);
+    sumBtn.textContent = describeCustomStepSummary(seg, sIdx, edgeScope);
     sumBtn.addEventListener('click', () => {
       expandedStepIdx = isOpen ? -1 : sIdx;
       renderRightInspector();
@@ -3737,7 +5819,7 @@ function renderRightInspector() {
     upB.style.minBlockSize = '22px';
     upB.style.padding = '0';
     upB.setAttribute('aria-disabled', String(sIdx === 0));
-    upB.title = 'Naik';
+    upB.title = t('st.common.up');
     upB.innerHTML = STUDIO_ICONS.moveUp;
     upB.addEventListener('click', () => {
       if (sIdx === 0) return;
@@ -3755,7 +5837,7 @@ function renderRightInspector() {
     dnB.style.minBlockSize = '22px';
     dnB.style.padding = '0';
     dnB.setAttribute('aria-disabled', String(sIdx === att.segments.length - 1));
-    dnB.title = 'Turun';
+    dnB.title = t('st.common.down');
     dnB.innerHTML = STUDIO_ICONS.moveDown;
     dnB.addEventListener('click', () => {
       if (sIdx === att.segments.length - 1) return;
@@ -3772,8 +5854,8 @@ function renderRightInspector() {
     delB.style.minInlineSize = '22px';
     delB.style.minBlockSize = '22px';
     delB.style.padding = '0';
-    delB.setAttribute('aria-label', `Hapus langkah #${sIdx + 1}`);
-    delB.title = 'Hapus langkah';
+    delB.setAttribute('aria-label', t('st.step.delAria', { idx: sIdx + 1 }));
+    delB.title = t('st.step.delTitle');
     delB.innerHTML = STUDIO_ICONS.trash;
     delB.addEventListener('click', () => {
       pushHistory();
@@ -3798,12 +5880,12 @@ function renderRightInspector() {
       const kSel = document.createElement('select');
       kSel.id = kId;
       kSel.className = 'c-select';
-      kSel.setAttribute('aria-label', 'Cara menentukan arah garis');
+      kSel.setAttribute('aria-label', t('st.step.kindAria'));
       kSel.innerHTML = `
-        <option value="dir" ${(!seg.kind || seg.kind === 'dir') ? 'selected' : ''}>Arah Lurus (&uarr; &rarr; &darr; &larr;)</option>
-        <option value="angle" ${seg.kind === 'angle' ? 'selected' : ''}>Garis Miring (Sudut &deg;)</option>
-        <option value="delta" ${seg.kind === 'delta' ? 'selected' : ''}>Geser (&Delta;s, &Delta;d)</option>
-        <option value="anchor" ${seg.kind === 'anchor' ? 'selected' : ''}>Titik Patokan Sisi</option>
+        <option value="dir" ${(!seg.kind || seg.kind === 'dir') ? 'selected' : ''}>${escHtml(t('st.step.kindDir'))}</option>
+        <option value="angle" ${seg.kind === 'angle' ? 'selected' : ''}>${escHtml(t('st.step.kindAngle'))}</option>
+        <option value="delta" ${seg.kind === 'delta' ? 'selected' : ''}>${escHtml(t('st.step.kindDelta', { axes: 'Δs, Δd' }))}</option>
+        <option value="anchor" ${seg.kind === 'anchor' ? 'selected' : ''}>${escHtml(t('st.step.kindAnchor'))}</option>
       `;
       kSel.addEventListener('change', (e) => {
         pushHistory();
@@ -3837,10 +5919,10 @@ function renderRightInspector() {
         const dirBar = document.createElement('div');
         dirBar.className = 'dir-icon-bar';
         [
-          { key: 'out', title: 'Keluar Panel', icon: STUDIO_ICONS.dirOut },
-          { key: 'forward', title: 'Maju / Kanan', icon: STUDIO_ICONS.dirFwd },
-          { key: 'in', title: 'Masuk Panel', icon: STUDIO_ICONS.dirIn },
-          { key: 'back', title: 'Mundur / Kiri', icon: STUDIO_ICONS.dirBack }
+          { key: 'out', title: t('st.step.out'), icon: STUDIO_ICONS.dirOut },
+          { key: 'forward', title: t('st.step.right'), icon: STUDIO_ICONS.dirFwd },
+          { key: 'in', title: t('st.step.in'), icon: STUDIO_ICONS.dirIn },
+          { key: 'back', title: t('st.step.left'), icon: STUDIO_ICONS.dirBack }
         ].forEach(d => {
           const b = document.createElement('button');
           b.type = 'button';
@@ -3858,20 +5940,20 @@ function renderRightInspector() {
           dirBar.appendChild(b);
         });
         sBody.appendChild(dirBar);
-        sBody.appendChild(createSmartRuleRow({ label: 'Panjang', getRule: () => seg.length ?? 20, setRule: r => { seg.length = r; }, scope, extraVars: ['edgeLen'], onAfterChange: () => { sumBtn.textContent = describeCustomStepSummary(seg, sIdx, scope); } }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.length'), getRule: () => seg.length ?? 20, setRule: r => { seg.length = r; }, scope: edgeScope, extraVars: ['edgeLen'], onAfterChange: () => { sumBtn.textContent = describeCustomStepSummary(seg, sIdx, getEdgeScope()); } }));
       } else if (kind === 'angle') {
         const g2 = document.createElement('div');
         g2.style.display = 'grid';
         g2.style.gridTemplateColumns = '1fr 1fr';
         g2.style.gap = '4px';
         g2.innerHTML = `
-          <select class="c-select" aria-label="Arah tegak">
-            <option value="out" ${seg.dirOut !== 'in' ? 'selected' : ''}>Keluar</option>
-            <option value="in" ${seg.dirOut === 'in' ? 'selected' : ''}>Masuk</option>
+          <select class="c-select" aria-label="Out/In">
+            <option value="out" ${seg.dirOut !== 'in' ? 'selected' : ''}>${escHtml(t('st.step.out'))}</option>
+            <option value="in" ${seg.dirOut === 'in' ? 'selected' : ''}>${escHtml(t('st.step.in'))}</option>
           </select>
-          <select class="c-select" aria-label="Arah samping">
-            <option value="forward" ${seg.dirAlong !== 'back' ? 'selected' : ''}>Kanan</option>
-            <option value="back" ${seg.dirAlong === 'back' ? 'selected' : ''}>Kiri</option>
+          <select class="c-select" aria-label="Left/Right">
+            <option value="forward" ${seg.dirAlong !== 'back' ? 'selected' : ''}>${escHtml(t('st.step.right'))}</option>
+            <option value="back" ${seg.dirAlong === 'back' ? 'selected' : ''}>${escHtml(t('st.step.left'))}</option>
           </select>
         `;
         const [selOut, selAl] = g2.querySelectorAll('select');
@@ -3881,35 +5963,49 @@ function renderRightInspector() {
 
         const refSel = document.createElement('select');
         refSel.className = 'c-select';
-        refSel.setAttribute('aria-label', 'Patokan sudut');
+        refSel.setAttribute('aria-label', t('st.step.angleRefAria'));
         refSel.innerHTML = `
-          <option value="normal" ${seg.angleRef !== 'crease' ? 'selected' : ''}>Ukur dari Tegak (15° lem)</option>
-          <option value="crease" ${seg.angleRef === 'crease' ? 'selected' : ''}>Ukur dari Lipat (77° kuping)</option>
+          <option value="normal" ${seg.angleRef !== 'crease' ? 'selected' : ''}>${escHtml(t('st.step.refNormalGlue'))}</option>
+          <option value="crease" ${seg.angleRef === 'crease' ? 'selected' : ''}>${escHtml(t('st.step.refCreaseEar'))}</option>
         `;
         refSel.addEventListener('change', (e) => { pushHistory(); seg.angleRef = e.target.value; refreshOutputsOnly(); });
         sBody.appendChild(refSel);
 
-        sBody.appendChild(createSmartRuleRow({ label: 'Sudut', getRule: () => seg.angle ?? 15, setRule: r => { seg.angle = r; }, scope, unit: '°' }));
-        sBody.appendChild(createSmartRuleRow({ label: 'Tinggi Jarak', getRule: () => seg.span ?? seg.length ?? 20, setRule: r => { seg.span = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.angle'), getRule: () => seg.angle ?? 15, setRule: r => { seg.angle = r; }, scope: edgeScope, unit: '°' }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.span'), getRule: () => seg.span ?? seg.length ?? 20, setRule: r => { seg.span = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
       } else if (kind === 'delta') {
-        sBody.appendChild(createSmartRuleRow({ label: 'Geser Δs', getRule: () => seg.ds ?? 10, setRule: r => { seg.ds = r; }, scope, extraVars: ['edgeLen'] }));
-        sBody.appendChild(createSmartRuleRow({ label: 'Keluar Δd', getRule: () => seg.dd ?? 15, setRule: r => { seg.dd = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.ds'), getRule: () => seg.ds ?? 10, setRule: r => { seg.ds = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.dd'), getRule: () => seg.dd ?? 15, setRule: r => { seg.dd = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
       } else if (kind === 'anchor') {
         const aSel = document.createElement('select');
         aSel.className = 'c-select';
-        aSel.setAttribute('aria-label', 'Titik patokan');
+        aSel.setAttribute('aria-label', t('st.step.anchorAria'));
         aSel.innerHTML = `
-          <option value="start" ${seg.anchorRef === 'start' ? 'selected' : ''}>Awal (0%)</option>
-          <option value="center" ${seg.anchorRef === 'center' ? 'selected' : ''}>Tengah (50%)</option>
-          <option value="end" ${(!seg.anchorRef || seg.anchorRef === 'end') ? 'selected' : ''}>Akhir (100%)</option>
+          <option value="start" ${seg.anchorRef === 'start' ? 'selected' : ''}>${escHtml(t('st.step.anchorStart'))}</option>
+          <option value="center" ${seg.anchorRef === 'center' ? 'selected' : ''}>${escHtml(t('st.step.anchorCenter'))}</option>
+          <option value="end" ${(!seg.anchorRef || seg.anchorRef === 'end') ? 'selected' : ''}>${escHtml(t('st.step.anchorEnd'))}</option>
         `;
         aSel.addEventListener('change', (e) => { pushHistory(); seg.anchorRef = e.target.value; refreshOutputsOnly(); });
         sBody.appendChild(aSel);
-        sBody.appendChild(createSmartRuleRow({ label: 'Geser ±s', getRule: () => seg.offsetS ?? 0, setRule: r => { seg.offsetS = r; }, scope, extraVars: ['edgeLen'] }));
-        sBody.appendChild(createSmartRuleRow({ label: 'Tinggi d', getRule: () => seg.targetD ?? 0, setRule: r => { seg.targetD = r; }, scope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.offsetS'), getRule: () => seg.offsetS ?? 0, setRule: r => { seg.offsetS = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
+        sBody.appendChild(createSmartRuleRow({ label: t('st.step.targetD'), getRule: () => seg.targetD ?? 0, setRule: r => { seg.targetD = r; }, scope: edgeScope, extraVars: ['edgeLen'] }));
       }
 
-      sBody.appendChild(createSmartRuleRow({ label: 'Radius r', getRule: () => seg.radius ?? 0, setRule: r => { seg.radius = r; }, scope }));
+      sBody.appendChild(createSmartRuleRow({ label: t('st.pts.radius'), getRule: () => seg.radius ?? 0, setRule: r => { seg.radius = r; }, scope: edgeScope }));
+      sBody.appendChild(createConditionRow({
+        label: t('st.common.activeIf'),
+        getCond: () => seg.enabledWhen || '',
+        setCond: v => {
+          if (v) seg.enabledWhen = v;
+          else delete seg.enabledWhen;
+        },
+        getScope: getEdgeScope,
+        extraVars: ['edgeLen'],
+        placeholder: getLang() === 'id' ? 'opsional, mis. edgeLen >= 100' : 'optional, e.g. edgeLen >= 100',
+        onAfterChange: () => {
+          sumBtn.textContent = describeCustomStepSummary(seg, sIdx, getEdgeScope());
+        }
+      }));
       item.appendChild(sBody);
     }
 
@@ -3917,55 +6013,107 @@ function renderRightInspector() {
   });
 }
 
-// ---------- Floating Bottom Compact L · W · H · t · Bleed Pill ----------
+// ---------- Floating Bottom 2-Row Table Bar (LENGTH × WIDTH × HEIGHT | THICKNESS | BLEED) ----------
 function renderFloatingDimensionsPill() {
   const bar = document.getElementById('live-sliders-bar');
   if (!bar) return;
+  bar.classList.add('dim-table-bar');
   bar.innerHTML = '';
 
-  const fields = [
-    ...getEditableParamDefs(blueprint).map(p => ({
-      key: p.key,
-      label: p.key,
-      step: Number.isFinite(Number(p.step)) && Number(p.step) > 0 ? Number(p.step) : 1,
-      min: Number.isFinite(Number(p.min)) ? Number(p.min) : 0,
-      max: Number.isFinite(Number(p.max)) ? Number(p.max) : 2000,
-      narrow: !['L', 'W', 'H'].includes(p.key)
-    })),
-    { key: 'board', label: 't', step: 0.1, min: 0, max: 10, narrow: true },
-    { key: 'bleed', label: 'Bleed', step: 0.5, min: 0, max: 20, narrow: true }
-  ];
+  const LONG_LABELS = { L: 'LENGTH', W: 'WIDTH', H: 'HEIGHT', board: 'THICKNESS', bleed: 'BLEED' };
+  const SHORT_LABELS = { L: 'L', W: 'W', H: 'H', board: 'T', bleed: 'BLEED' };
 
-  fields.forEach(f => {
-    const wrap = document.createElement('div');
-    wrap.className = 'dim-pill-field';
-    const id = `pill-dim-${f.key}`;
-    const val = Number(liveValues[f.key] ?? 0);
-    wrap.innerHTML = `
-      <label for="${id}">${escHtml(f.label)}</label>
-      <input type="number" id="${id}" class="dim-pill-input ${f.narrow ? 'dim-pill-input--narrow' : ''}" step="${f.step}" min="${f.min}" max="${f.max}" value="${val}">
-    `;
-    const inp = wrap.querySelector('input');
-    inp.addEventListener('input', () => {
-      const parsed = Number(inp.value);
-      if (Number.isFinite(parsed) && parsed >= f.min && parsed <= f.max) {
-        liveValues[f.key] = parsed;
-        if (f.key === 'board') blueprint.boardDefault = parsed;
-        refreshOutputsOnly();
+  const allParams = getEditableParamDefs(blueprint).map(p => ({
+    key: p.key,
+    fullLabel: LONG_LABELS[p.key] || p.key.toUpperCase(),
+    shortLabel: SHORT_LABELS[p.key] || p.key.toUpperCase(),
+    step: Number.isFinite(Number(p.step)) && Number(p.step) > 0 ? Number(p.step) : 1,
+    min: Number.isFinite(Number(p.min)) ? Number(p.min) : 0,
+    max: Number.isFinite(Number(p.max)) ? Number(p.max) : 2000
+  }));
+
+  const primaryGroup = allParams.filter(p => ['L', 'W', 'H'].includes(p.key));
+  const extraParams = allParams.filter(p => !['L', 'W', 'H'].includes(p.key));
+  const boardField = { key: 'board', fullLabel: 'THICKNESS', shortLabel: 'T', step: 0.1, min: 0, max: 10 };
+  const bleedField = { key: 'bleed', fullLabel: 'BLEED', shortLabel: 'BLEED', step: 0.5, min: 0, max: 20 };
+
+  const groups = [];
+  if (primaryGroup.length > 0) groups.push({ fields: primaryGroup, showCross: true });
+  extraParams.forEach(ep => groups.push({ fields: [ep], showCross: false }));
+  groups.push({ fields: [boardField], showCross: false });
+  groups.push({ fields: [bleedField], showCross: false });
+
+  groups.forEach(grp => {
+    const grpEl = document.createElement('div');
+    grpEl.className = 'dim-table-group';
+
+    const headRow = document.createElement('div');
+    headRow.className = 'dim-table-heads';
+    const inpRow = document.createElement('div');
+    inpRow.className = 'dim-table-inputs';
+
+    grp.fields.forEach((f, idx) => {
+      if (grp.showCross && idx > 0) {
+        const sepH = document.createElement('span');
+        sepH.className = 'dim-table-head--sep';
+        sepH.setAttribute('aria-hidden', 'true');
+        sepH.textContent = '×';
+        headRow.appendChild(sepH);
+        const sepC = document.createElement('span');
+        sepC.className = 'dim-table-cell--spacer';
+        sepC.setAttribute('aria-hidden', 'true');
+        inpRow.appendChild(sepC);
       }
+
+      const id = `pill-dim-${f.key}`;
+      const lbl = document.createElement('label');
+      lbl.className = 'dim-table-head';
+      lbl.htmlFor = id;
+      lbl.innerHTML = `<span class="dim-table-lbl-full">${escHtml(f.fullLabel)}</span><span class="dim-table-lbl-short">${escHtml(f.shortLabel)}</span>`;
+      headRow.appendChild(lbl);
+
+      const cell = document.createElement('div');
+      cell.className = 'dim-table-cell';
+      const val = Number(liveValues[f.key] ?? 0);
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.inputMode = 'decimal';
+      inp.id = id;
+      inp.className = 'dim-pill-input';
+      inp.step = String(f.step);
+      inp.min = String(f.min);
+      inp.max = String(f.max);
+      inp.value = String(val);
+
+      inp.addEventListener('input', () => {
+        const parsed = Number(inp.value);
+        if (Number.isFinite(parsed) && parsed >= f.min && parsed <= f.max) {
+          liveValues[f.key] = parsed;
+          if (f.key === 'board') blueprint.boardDefault = parsed;
+          refreshOutputsOnly();
+        }
+      });
+      // Focused-only wheel guard: prevents accidental mutation when wheel-zooming canvas
+      inp.addEventListener('wheel', e => {
+        if (document.activeElement !== inp) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const cur = Number.isFinite(Number(inp.value)) ? Number(inp.value) : Number(liveValues[f.key] ?? 0);
+        const dir = e.deltaY < 0 ? 1 : -1;
+        const next = Math.min(f.max, Math.max(f.min, Number((cur + dir * f.step).toFixed(2))));
+        inp.value = String(next);
+        liveValues[f.key] = next;
+        if (f.key === 'board') blueprint.boardDefault = next;
+        refreshOutputsOnly();
+      }, { passive: false });
+
+      cell.appendChild(inp);
+      inpRow.appendChild(cell);
     });
-    inp.addEventListener('wheel', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      const cur = Number.isFinite(Number(inp.value)) ? Number(inp.value) : Number(liveValues[f.key] ?? 0);
-      const dir = e.deltaY < 0 ? 1 : -1;
-      const next = Math.min(f.max, Math.max(f.min, Number((cur + dir * f.step).toFixed(2))));
-      inp.value = next;
-      liveValues[f.key] = next;
-      if (f.key === 'board') blueprint.boardDefault = next;
-      refreshOutputsOnly();
-    }, { passive: false });
-    bar.appendChild(wrap);
+
+    grpEl.appendChild(headRow);
+    grpEl.appendChild(inpRow);
+    bar.appendChild(grpEl);
   });
 }
 
@@ -3975,18 +6123,40 @@ function refreshOutputsOnly() {
   if (chip) chip.textContent = blueprint.code || blueprint.id || 'STUDIO';
 
   const geom = evaluateBlueprint(blueprint, liveValues, { includeHitMap: true });
+  lastEvalGeom = geom;
   renderMainCanvas(geom);
 
-  const report = validateBlueprintGeometry(blueprint);
-  const pill = document.getElementById('health-pill');
-  const healthTxt = document.getElementById('health-text');
-  if (pill && healthTxt) {
-    const passCount = report.results.filter(r => r.ok).length;
-    pill.dataset.health = report.ok ? 'ok' : 'error';
-    healthTxt.textContent = `${passCount}/${report.results.length}`;
-  }
+  stressTabDirty = true;
+  codeTabDirty = true;
 
-  renderStressMatrix(report);
+  const isStressVisible = activeCenterTabId === 'view-tab-stress';
+  const isCodeVisible = activeCenterTabId === 'view-tab-code';
+
+  const applyValidationReport = (report) => {
+    lastValidationReport = report;
+    const pill = document.getElementById('health-pill');
+    const healthTxt = document.getElementById('health-text');
+    if (pill && healthTxt) {
+      const passCount = report.results.filter(r => r.ok).length;
+      pill.dataset.health = report.ok ? 'ok' : 'error';
+      healthTxt.textContent = `${passCount}/${report.results.length}`;
+    }
+    if (isStressVisible) {
+      renderStressMatrix(report);
+      stressTabDirty = false;
+    }
+  };
+
+  if (isStressVisible) {
+    if (lazyValidationTimer) { clearTimeout(lazyValidationTimer); lazyValidationTimer = null; }
+    applyValidationReport(validateBlueprintGeometry(blueprint));
+  } else {
+    if (lazyValidationTimer) clearTimeout(lazyValidationTimer);
+    lazyValidationTimer = setTimeout(() => {
+      lazyValidationTimer = null;
+      applyValidationReport(validateBlueprintGeometry(blueprint));
+    }, 180);
+  }
 
   const cLive = checkConstraintsLive(liveValues, blueprint.constraints || []);
   const errParams = new Set(cLive.errors.flatMap(e => e.params || []));
@@ -4003,21 +6173,26 @@ function refreshOutputsOnly() {
     if (cLive.errors.length > 0) {
       gBanner.hidden = false;
       gBanner.dataset.level = 'error';
-      gBanner.textContent = `GUARDRAIL: ${cLive.errors.map(e => e.message).join(' · ')}`;
+      gBanner.textContent = t('st.banner.guardErr', { msg: cLive.errors.map(e => e.message).join(' · ') });
     } else if (cLive.warnings.length > 0) {
       gBanner.hidden = false;
       gBanner.dataset.level = 'warn';
-      gBanner.textContent = `PERINGATAN: ${cLive.warnings.map(w => w.message).join(' · ')}`;
+      gBanner.textContent = t('st.banner.guardWarn', { msg: cLive.warnings.map(w => w.message).join(' · ') });
     } else {
       gBanner.hidden = true;
       gBanner.textContent = '';
     }
   }
 
-  const codeEl = document.getElementById('code-preview-el');
-  if (codeEl) {
-    codeEl.textContent = generateStudioDescriptorCode(blueprint);
+  if (isCodeVisible) {
+    const codeEl = document.getElementById('code-preview-el');
+    if (codeEl) {
+      codeEl.textContent = generateStudioDescriptorCode(blueprint);
+    }
+    codeTabDirty = false;
   }
+
+  checkDirtyAgainstBaseline();
 
   document.querySelectorAll('[data-role="live-eval"]').forEach(el => {
     if (typeof el._refreshLive === 'function') el._refreshLive();
@@ -4041,7 +6216,7 @@ function openCopyEdgeModal(sourceEdge) {
   if (!dlg || !listEl) return;
 
   if (desc) {
-    desc.textContent = `Salin bentuk "${sourceEdge.panelName} · Sisi ${getSideLabel(sourceEdge.edgeKey)}" ke:`;
+    desc.textContent = t('st.copy.desc', { panel: sourceEdge.panelName, side: getSideLabel(sourceEdge.edgeKey) });
   }
   listEl.innerHTML = '';
 
@@ -4056,7 +6231,7 @@ function openCopyEdgeModal(sourceEdge) {
     row.htmlFor = cId;
     row.innerHTML = `
       <input type="checkbox" class="st-check" id="${cId}" data-panel="${escHtml(e.panelId)}" data-edge="${escHtml(e.edgeKey)}">
-      <span>${escHtml(e.panelName)} &middot; ${escHtml(getSideLabel(e.edgeKey))} (${escHtml(EDGE_TYPE_SHORT[e.edgeObj?.type || 'none'])})</span>
+      <span>${escHtml(e.panelName)} &middot; ${escHtml(getSideLabel(e.edgeKey))} (${escHtml(getEdgeTypeShort(e.edgeObj?.type || 'none'))})</span>
     `;
     listEl.appendChild(row);
   });
@@ -4077,10 +6252,10 @@ function downloadJsDescriptor() {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  showToast(`Berhasil mengunduh "${safeId}.js"`);
+  showToast(t('st.toast.downloaded', { id: safeId }));
 }
 
-function saveToCatalog() {
+async function saveToCatalog() {
   const safeId = editBoxId || slugifyId(blueprint.id || blueprint.label || 'custom_carton');
   blueprint.id = safeId;
   const label = (blueprint.label || '').trim() || safeId;
@@ -4088,7 +6263,7 @@ function saveToCatalog() {
 
   const report = validateBlueprintGeometry(blueprint);
   if (!report.ok) {
-    showToast('Masih ada rumus yang belum valid. Cek tab 6 Uji.');
+    showToast(t('st.toast.invalidFormulas'));
     return;
   }
 
@@ -4099,6 +6274,7 @@ function saveToCatalog() {
     code: (blueprint.code || '').trim() || undefined,
     role: (blueprint.role || '').trim() || 'STUDIO / CARTON',
     roleId: (blueprint.roleId || '').trim() || '',
+    category: blueprint.category || 'CUSTOM',
     keywords: blueprint.keywords || '',
     icon: blueprint.icon || DEFAULT_STUDIO_ICON,
     bleedMode: blueprint.bleedMode === 'bbox' ? 'bbox' : 'offset',
@@ -4117,59 +6293,128 @@ function saveToCatalog() {
       : saveCustomBox(recordPayload);
     if (ok) {
       editBoxId = safeId;
-      showToast(`Tersimpan ke Katalog Lokal MAHAFOLD ("${label}").`);
+      clearActiveDraft();
+      markBaselineSaved();
+      showToast(t('st.toast.savedCatalog', { label }));
     } else {
-      showToast('Gagal menyimpan ke localStorage browser.');
+      showToast(t('st.toast.saveLocalFail'));
     }
   } finally {
     if (btnSave) btnSave.removeAttribute('aria-disabled');
   }
 }
 
-// ---------- Interactive Pan & Wheel Zoom ----------
+// ---------- Interactive Multi-Pointer Pan & Midpoint Pinch-Zoom ----------
 function initCanvasPanZoom() {
   const vp = document.getElementById('studio-viewport');
   if (!vp) return;
 
-  let dragging = false;
-  let startX = 0;
-  let startY = 0;
+  const pointers = new Map();
+  let pinch = null;
   let origPanX = 0;
   let origPanY = 0;
+  let startX = 0;
+  let startY = 0;
+
+  const getPinchInfo = () => {
+    const pts = [...pointers.values()];
+    if (pts.length < 2) return null;
+    const rect = vp.getBoundingClientRect();
+    return {
+      dist: Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+      midX: (pts[0].x + pts[1].x) / 2 - rect.left,
+      midY: (pts[0].y + pts[1].y) / 2 - rect.top
+    };
+  };
 
   vp.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    const next = Math.max(0.25, Math.min(4.0, viewOpts.zoom * factor));
-    viewOpts.zoom = Math.round(next * 100) / 100;
+    const rect = vp.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const curX = e.clientX - rect.left - cx;
+    const curY = e.clientY - rect.top - cy;
+    const prevZoom = viewOpts.zoom;
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const nextZoom = Math.max(0.25, Math.min(4.0, prevZoom * factor));
+    const ratio = nextZoom / prevZoom;
+    viewOpts.panX = curX - (curX - viewOpts.panX) * ratio;
+    viewOpts.panY = curY - (curY - viewOpts.panY) * ratio;
+    viewOpts.zoom = Math.round(nextZoom * 100) / 100;
     applyCanvasTransform();
   }, { passive: false });
 
   vp.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 && e.button !== 1) return;
-    if (e.target.closest('.edge-hit-line, .fold-hit-line')) return;
-    dragging = true;
-    startX = e.clientX;
-    startY = e.clientY;
-    origPanX = viewOpts.panX;
-    origPanY = viewOpts.panY;
-    vp.classList.add('is-panning');
-    vp.setPointerCapture?.(e.pointerId);
+    if (measureActive) return;
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+    if (e.target.closest('.edge-hit-line, .fold-hit-line, .cutout-hit-path')) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { vp.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+    if (pointers.size === 1) {
+      startX = e.clientX;
+      startY = e.clientY;
+      origPanX = viewOpts.panX;
+      origPanY = viewOpts.panY;
+      pinch = null;
+      vp.classList.add('is-panning');
+    } else if (pointers.size === 2) {
+      pinch = getPinchInfo();
+      vp.classList.add('is-panning');
+    }
   });
 
   vp.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    viewOpts.panX = origPanX + (e.clientX - startX);
-    viewOpts.panY = origPanY + (e.clientY - startY);
-    applyCanvasTransform();
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size >= 2 && pinch) {
+      const next = getPinchInfo();
+      if (!next) return;
+      const rect = vp.getBoundingClientRect();
+      const cx = rect.width / 2;
+      const cy = rect.height / 2;
+      const prevZoom = viewOpts.zoom;
+      const ratio = next.dist / pinch.dist;
+      const nextZoom = Math.max(0.25, Math.min(4.0, prevZoom * (Number.isFinite(ratio) ? ratio : 1)));
+      const scaleFactor = nextZoom / prevZoom;
+      const midOffX = next.midX - cx;
+      const midOffY = next.midY - cy;
+      viewOpts.panX = midOffX - (midOffX - viewOpts.panX) * scaleFactor + (next.midX - pinch.midX);
+      viewOpts.panY = midOffY - (midOffY - viewOpts.panY) * scaleFactor + (next.midY - pinch.midY);
+      viewOpts.zoom = nextZoom;
+      pinch = next;
+      applyCanvasTransform();
+      return;
+    }
+
+    if (pointers.size === 1) {
+      viewOpts.panX = origPanX + (e.clientX - startX);
+      viewOpts.panY = origPanY + (e.clientY - startY);
+      applyCanvasTransform();
+    }
   });
 
-  const endPan = () => {
-    dragging = false;
-    vp.classList.remove('is-panning');
+  const endPan = (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    try { vp.releasePointerCapture?.(e.pointerId); } catch { /* ignore */ }
+    if (pointers.size === 1) {
+      pinch = null;
+      const [rem] = pointers.values();
+      startX = rem.x;
+      startY = rem.y;
+      origPanX = viewOpts.panX;
+      origPanY = viewOpts.panY;
+      return;
+    }
+    pinch = null;
+    if (pointers.size === 0) {
+      vp.classList.remove('is-panning');
+    }
   };
   vp.addEventListener('pointerup', endPan);
   vp.addEventListener('pointercancel', endPan);
+  vp.addEventListener('lostpointercapture', endPan);
 }
 
 // ---------- Boot ----------
@@ -4183,7 +6428,7 @@ function initStudio() {
   initToolbarFallback(document.getElementById('left-icon-rail'));
   initToolbarFallback(document.getElementById('canvas-layer-toolbar'));
 
-  // Left Vertical Icon Rail
+  // Left Vertical Icon Rail (desktop) / Bottom 5-Tab Bar (mobile)
   document.querySelectorAll('#left-icon-rail .st-rail-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       setLeftSection(btn.dataset.section || 'structure', true);
@@ -4191,12 +6436,21 @@ function initStudio() {
   });
 
   document.getElementById('btn-collapse-left')?.addEventListener('click', () => {
+    if (mqMobileStudio.matches) {
+      mobileSheet = 'none';
+      syncWorkspaceCollapseClasses();
+      return;
+    }
     isLeftCollapsed = true;
-    document.querySelectorAll('#left-icon-rail .st-rail-btn').forEach(b => b.setAttribute('aria-pressed', 'false'));
     syncWorkspaceCollapseClasses();
   });
 
   document.getElementById('btn-collapse-right')?.addEventListener('click', () => {
+    if (mqMobileStudio.matches) {
+      mobileSheet = 'none';
+      syncWorkspaceCollapseClasses();
+      return;
+    }
     isRightCollapsed = true;
     syncWorkspaceCollapseClasses();
   });
@@ -4205,7 +6459,75 @@ function initStudio() {
     syncWorkspaceCollapseClasses();
   });
 
+  document.getElementById('st-mobile-scrim')?.addEventListener('click', () => {
+    mobileSheet = 'none';
+    syncWorkspaceCollapseClasses();
+  });
+
+  document.getElementById('btn-mobile-edit-sel')?.addEventListener('click', () => {
+    mobileSheet = 'right';
+    syncWorkspaceCollapseClasses();
+    renderRightInspector();
+    animateStudioDrawerChange();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && mqMobileStudio.matches && mobileSheet !== 'none') {
+      const returnId = mobileSheet === 'right' ? 'rail-btn-inspector' : `rail-btn-${activeRailSection}`;
+      mobileSheet = 'none';
+      syncWorkspaceCollapseClasses();
+      document.getElementById(returnId)?.focus();
+    }
+  });
+
+  mqMobileStudio.addEventListener?.('change', syncWorkspaceCollapseClasses);
+  syncWorkspaceCollapseClasses();
+
+  // Mobile overflow actions popover delegates
+  const mobActionsPop = document.getElementById('st-mobile-actions-popover');
+  const closeMobActions = () => {
+    try { mobActionsPop?.hidePopover?.(); } catch { /* ignore */ }
+  };
+  document.getElementById('btn-mob-undo')?.addEventListener('click', () => {
+    document.getElementById('btn-undo')?.click();
+    closeMobActions();
+  });
+  document.getElementById('btn-mob-redo')?.addEventListener('click', () => {
+    document.getElementById('btn-redo')?.click();
+    closeMobActions();
+  });
+  document.getElementById('btn-mob-open')?.addEventListener('click', () => {
+    closeMobActions();
+    document.getElementById('btn-open-import')?.click();
+  });
+  document.getElementById('btn-mob-download')?.addEventListener('click', () => {
+    closeMobActions();
+    document.getElementById('btn-download-js')?.click();
+  });
+  document.getElementById('btn-mob-3d-studio')?.addEventListener('click', () => {
+    closeMobActions();
+    document.getElementById('btn-open-3d-studio')?.click();
+  });
+  document.getElementById('btn-mob-theme')?.addEventListener('click', () => {
+    document.getElementById('btn-theme-toggle')?.click();
+  });
+
   bindLangSwitchers(document);
+  window.addEventListener('maha:lang-changed', () => {
+    syncThemeToggleUI();
+    renderAllPanels();
+    updateMobileEditSelectionPill();
+    renderMeasureOverlay();
+    const grid = document.getElementById('stress-grid-container');
+    if (grid) {
+      grid.dataset.cardSignature = '';
+      if (activeCenterTabId === 'view-tab-stress' && lastValidationReport) {
+        renderStressMatrix(lastValidationReport);
+      }
+    }
+    const draftBanner = document.getElementById('draft-recovery-banner');
+    if (draftBanner && !draftBanner.hidden) showDraftRecoveryIfExists();
+  });
 
   // Check ?edit=<id>
   const params = new URLSearchParams(window.location.search);
@@ -4221,11 +6543,12 @@ function initStudio() {
       blueprint.code = rec.code || blueprint.code;
       blueprint.role = rec.role || blueprint.role;
       blueprint.roleId = rec.roleId || blueprint.roleId || '';
+      blueprint.category = rec.category || blueprint.category || 'CUSTOM';
       syncLiveDefaultsFromBlueprint();
       ensureValidSelection();
       renderAllPanels();
       fitCanvasToViewport();
-      showToast(`Mode Edit: "${blueprint.label}"`);
+      showToast(t('st.toast.editMode', { name: blueprint.label }));
       return true;
     }
     const builtin = getBox(id);
@@ -4238,7 +6561,7 @@ function initStudio() {
       ensureValidSelection();
       renderAllPanels();
       fitCanvasToViewport();
-      showToast(`Template Studio dimuat: "${builtin.label}"`);
+      showToast(t('st.toast.studioTplLoaded', { name: builtin.label }));
       return true;
     }
     return false;
@@ -4246,7 +6569,11 @@ function initStudio() {
 
   syncLiveDefaultsFromBlueprint();
   if (requestedEditId) tryLoadEditRecord(requestedEditId);
+  markBaselineSaved();
   renderAllPanels();
+  showDraftRecoveryIfExists();
+  requestAnimationFrame(() => fitCanvasToViewport());
+
   requestAnimationFrame(() => {
     fitCanvasToViewport();
     animateStudioWorkspaceIn();
@@ -4259,14 +6586,14 @@ function initStudio() {
     redoStack.push(cloneDeep(blueprint));
     blueprint = undoStack.pop();
     renderAllPanels();
-    showToast('Undo');
+    showToast(t('st.toast.undo'));
   };
   const doRedo = () => {
     if (redoStack.length === 0) return;
     undoStack.push(cloneDeep(blueprint));
     blueprint = redoStack.pop();
     renderAllPanels();
-    showToast('Redo');
+    showToast(t('st.toast.redo'));
   };
 
   document.getElementById('btn-undo')?.addEventListener('click', () => {
@@ -4279,7 +6606,30 @@ function initStudio() {
   });
 
   document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (document.getElementById('btn-save-catalog')?.getAttribute('aria-disabled') !== 'true') {
+        saveToCatalog();
+      }
+      return;
+    }
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    if (e.key === 'Escape' && measureActive) {
+      if (measurePtA) {
+        measurePtA = null;
+        measurePtB = null;
+        renderMeasureOverlay();
+      } else {
+        setMeasureToolActive(false);
+      }
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'm' && !mqMobileStudio.matches) {
+      e.preventDefault();
+      setMeasureToolActive(!measureActive);
+      showToast(measureActive ? t('st.measure.on') : t('st.measure.off'));
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (e.shiftKey) doRedo();
@@ -4288,6 +6638,38 @@ function initStudio() {
       e.preventDefault();
       doRedo();
     }
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (isDirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  // Draft recovery actions
+  document.getElementById('btn-restore-draft')?.addEventListener('click', () => {
+    try {
+      const raw = localStorage.getItem(getDraftStorageKey());
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed?.blueprint) {
+        pushHistory();
+        blueprint = parsed.blueprint;
+        syncLiveDefaultsFromBlueprint();
+        ensureValidSelection();
+        renderAllPanels();
+        fitCanvasToViewport();
+        showToast(t('st.draft.restored'));
+      }
+    } catch { /* ignore */ }
+    const b = document.getElementById('draft-recovery-banner');
+    if (b) b.hidden = true;
+  });
+  document.getElementById('btn-discard-draft')?.addEventListener('click', () => {
+    clearActiveDraft();
+    const b = document.getElementById('draft-recovery-banner');
+    if (b) b.hidden = true;
+    showToast(t('st.draft.discarded'));
   });
 
   // Template Popover
@@ -4317,7 +6699,7 @@ function initStudio() {
       renderAllPanels();
       fitCanvasToViewport();
       animateStudioPlot();
-      showToast(`Template "${blueprint.label}" dimuat.`);
+      showToast(t('st.toast.tplLoaded', { name: blueprint.label }));
     });
   });
 
@@ -4334,6 +6716,41 @@ function initStudio() {
       positionAnchoredPopoverFallback(addPanelPop, lastPopoverTrigger);
     }
   });
+  const gearPop = document.getElementById('canvas-gear-popover');
+  const gearBtn = document.getElementById('btn-gear-trigger');
+  gearPop?.addEventListener('toggle', (e) => {
+    if (e.newState === 'open' && gearBtn) {
+      positionAnchoredPopoverFallback(gearPop, gearBtn);
+    }
+  });
+
+  // Desktop Point-to-Point Measure Tool
+  document.getElementById('btn-measure-tool')?.addEventListener('click', () => {
+    setMeasureToolActive(!measureActive);
+    showToast(measureActive ? t('st.measure.onShort') : t('st.measure.off'));
+  });
+  const measureVp = document.getElementById('studio-viewport');
+  measureVp?.addEventListener('pointermove', (e) => {
+    if (!measureActive || measurePtB) return;
+    const raw = clientToCanvasMM(e.clientX, e.clientY);
+    measureHoverPt = snapMeasurePoint(raw, e.altKey, measurePtA, e.shiftKey);
+    renderMeasureOverlay();
+  });
+  measureVp?.addEventListener('click', (e) => {
+    if (!measureActive) return;
+    e.stopPropagation();
+    const raw = clientToCanvasMM(e.clientX, e.clientY);
+    const pt = snapMeasurePoint(raw, e.altKey, measurePtA, e.shiftKey);
+    if (!pt) return;
+    if (!measurePtA || (measurePtA && measurePtB)) {
+      measurePtA = pt;
+      measurePtB = null;
+      measureHoverPt = pt;
+    } else {
+      measurePtB = pt;
+    }
+    renderMeasureOverlay();
+  }, true);
 
   // Layer toggles & Zoom buttons
   [
@@ -4377,13 +6794,13 @@ function initStudio() {
     });
     list.push({
       id: `custom_${Date.now().toString(36).slice(-4)}`,
-      label: `Uji #${list.length + 1}`,
+      label: t('st.stress.defaultLabel', { idx: list.length + 1 }),
       values: vals
     });
     const grid = document.getElementById('stress-grid-container');
     if (grid) grid.dataset.cardSignature = '';
     refreshOutputsOnly();
-    showToast('Kartu ukuran uji baru ditambahkan.');
+    showToast(t('st.toast.stressAdded'));
   });
   document.getElementById('btn-reset-stress-cases')?.addEventListener('click', () => {
     pushHistory();
@@ -4391,31 +6808,103 @@ function initStudio() {
     const grid = document.getElementById('stress-grid-container');
     if (grid) grid.dataset.cardSignature = '';
     refreshOutputsOnly();
-    showToast('Ukuran 6 Uji direset ke standar.');
+    showToast(t('st.toast.stressReset'));
   });
 
-  // Reference SVG Overlay
+  // Reference SVG Overlay & Calibration Bar
   const refInp = document.getElementById('inp-ref-svg');
   const clearRefBtn = document.getElementById('btn-clear-ref');
+  const refCalibBar = document.getElementById('ref-calib-bar');
+  const selRefScale = document.getElementById('sel-ref-scale');
+  const inpRefScale = document.getElementById('inp-ref-scale');
+  const inpRefOx = document.getElementById('inp-ref-ox');
+  const inpRefOy = document.getElementById('inp-ref-oy');
+  const btnRefRot = document.getElementById('btn-ref-rot');
+  const btnRefFlip = document.getElementById('btn-ref-flip');
+  const inpRefOpacity = document.getElementById('inp-ref-opacity');
+  const btnRefReset = document.getElementById('btn-ref-reset');
+
+  const syncRefCalibUI = () => {
+    if (selRefScale) selRefScale.value = refOverlayCalib.scaleMode;
+    if (inpRefScale) {
+      inpRefScale.hidden = refOverlayCalib.scaleMode !== 'custom';
+      inpRefScale.value = String(refOverlayCalib.customScale);
+    }
+    if (inpRefOx) inpRefOx.value = String(refOverlayCalib.offsetX);
+    if (inpRefOy) inpRefOy.value = String(refOverlayCalib.offsetY);
+    if (btnRefFlip) btnRefFlip.setAttribute('aria-pressed', String(refOverlayCalib.flipX));
+    if (inpRefOpacity) inpRefOpacity.value = String(refOverlayCalib.opacity);
+  };
+
+  selRefScale?.addEventListener('change', () => {
+    refOverlayCalib.scaleMode = selRefScale.value;
+    syncRefCalibUI();
+    refreshOutputsOnly();
+  });
+  inpRefScale?.addEventListener('input', () => {
+    const v = Number(inpRefScale.value);
+    if (Number.isFinite(v) && v > 0) {
+      refOverlayCalib.customScale = v;
+      refreshOutputsOnly();
+    }
+  });
+  inpRefOx?.addEventListener('input', () => {
+    refOverlayCalib.offsetX = Number(inpRefOx.value) || 0;
+    refreshOutputsOnly();
+  });
+  inpRefOy?.addEventListener('input', () => {
+    refOverlayCalib.offsetY = Number(inpRefOy.value) || 0;
+    refreshOutputsOnly();
+  });
+  btnRefRot?.addEventListener('click', () => {
+    refOverlayCalib.rotate = (refOverlayCalib.rotate + 90) % 360;
+    refreshOutputsOnly();
+  });
+  btnRefFlip?.addEventListener('click', () => {
+    refOverlayCalib.flipX = !refOverlayCalib.flipX;
+    syncRefCalibUI();
+    refreshOutputsOnly();
+  });
+  inpRefOpacity?.addEventListener('input', () => {
+    const op = Math.max(0.1, Math.min(1, Number(inpRefOpacity.value) || 0.4));
+    refOverlayCalib.opacity = op;
+    refOverlayOpacity = op;
+    refreshOutputsOnly();
+  });
+  btnRefReset?.addEventListener('click', () => {
+    refOverlayCalib = { scaleMode: 'mm', customScale: 1, offsetX: 0, offsetY: 0, rotate: 0, flipX: false, opacity: 0.4 };
+    refOverlayOpacity = 0.4;
+    syncRefCalibUI();
+    refreshOutputsOnly();
+  });
+
   document.getElementById('btn-ref-svg')?.addEventListener('click', () => refInp?.click());
   refInp?.addEventListener('change', async () => {
     const file = refInp.files?.[0];
     if (!file) return;
     refOverlaySvgMarkup = await file.text();
     if (clearRefBtn) clearRefBtn.hidden = false;
+    if (refCalibBar) refCalibBar.hidden = false;
+    syncRefCalibUI();
     refreshOutputsOnly();
-    showToast(`Overlay "${file.name}" dimuat.`);
+    showToast(t('st.toast.overlayLoaded', { name: file.name }));
   });
   clearRefBtn?.addEventListener('click', () => {
     refOverlaySvgMarkup = '';
     if (refInp) refInp.value = '';
     clearRefBtn.hidden = true;
+    if (refCalibBar) refCalibBar.hidden = true;
     refreshOutputsOnly();
   });
 
   // Actions
   document.getElementById('btn-download-js')?.addEventListener('click', downloadJsDescriptor);
   document.getElementById('btn-download-code-tab')?.addEventListener('click', downloadJsDescriptor);
+  document.getElementById('btn-open-3d-studio')?.addEventListener('click', () => {
+    saveStudio3DHandoff(blueprint, liveValues);
+    window.open('/tools/studio3d.html?from=studio', '_blank');
+  });
+
   document.getElementById('btn-save-catalog')?.addEventListener('click', () => {
     if (document.getElementById('btn-save-catalog')?.getAttribute('aria-disabled') === 'true') return;
     saveToCatalog();
@@ -4425,9 +6914,9 @@ function initStudio() {
     const code = generateStudioDescriptorCode(blueprint);
     try {
       await navigator.clipboard.writeText(code);
-      showToast('Kode .js disalin ke clipboard');
+      showToast(t('st.toast.codeCopied'));
     } catch {
-      showToast('Silakan salin kode secara manual.');
+      showToast(t('st.toast.codeCopyManual'));
     }
   });
 
@@ -4465,7 +6954,7 @@ function initStudio() {
     fitCanvasToViewport();
     animateStudioPlot();
     importDlg?.close();
-    showToast(`Membuka "${blueprint.label}"`);
+    showToast(t('st.toast.opening', { name: blueprint.label }));
   });
 
   // Copy Edge Dialog
@@ -4479,16 +6968,23 @@ function initStudio() {
       return;
     }
     const checks = Array.from(document.querySelectorAll('#copy-edge-targets input[type="checkbox"]:checked'));
+    const doMirror = Boolean(document.getElementById('chk-copy-mirror-s')?.checked);
     if (checks.length > 0) {
       pushHistory();
       checks.forEach(chk => {
         const dest = all.find(e => e.panelId === chk.dataset.panel && e.edgeKey === chk.dataset.edge);
-        if (dest) dest.ownerEdges[dest.edgeKey] = cloneDeep(srcEdge.edgeObj);
+        if (dest) {
+          dest.ownerEdges[dest.edgeKey] = doMirror
+            ? mirrorEdgeObjAlongS(srcEdge.edgeObj)
+            : cloneDeep(srcEdge.edgeObj);
+        }
       });
       renderLeftDrawer();
       refreshOutputsOnly();
-      showToast(`Disalin ke ${checks.length} sisi`);
+      showToast(t('st.toast.copiedEdges', { mirror: doMirror ? t('st.toast.copiedMirrorSuffix') : '', count: checks.length }));
     }
+    const mirChk = document.getElementById('chk-copy-mirror-s');
+    if (mirChk) mirChk.checked = false;
     copyDlg?.close();
   });
 }
