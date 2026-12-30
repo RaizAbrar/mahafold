@@ -15,6 +15,13 @@ import sleeveDesc from './generators/sleeve.js';
 import { evaluateBlueprint } from './studio/blueprint.js';
 import { normalizeRules } from './constraints.js';
 import { WORKSPACE_CUTOUTS_STORAGE_KEY } from './cutouts.js';
+import {
+  deleteFold3DConfig,
+  FOLD3D_STORAGE_KEY,
+  STUDIO3D_HANDOFF_KEY
+} from './viewer3d/fold3d-store.js';
+
+const STUDIO_DRAFT_PREFIX = 'mahafold_studio_draft_v1::';
 
 export const STORAGE_KEY = 'mahafold_custom_boxes';
 export const DELETED_BUILTINS_KEY = 'mahafold_deleted_builtins';
@@ -49,6 +56,8 @@ export const CATALOG_CATEGORIES = ['CARTON', 'TRAY', 'GABLE', 'CARRIER', 'CUSTOM
 
 export function getBoxCategoryGroup(desc) {
   if (!desc) return 'CARTON';
+  const explicit = typeof desc.category === 'string' ? desc.category.trim().toUpperCase() : '';
+  if (CATALOG_CATEGORIES.includes(explicit) && explicit !== 'CUSTOM') return explicit;
   if (desc.isCustom) return 'CUSTOM';
   if (DEFAULT_FILING_META[desc.id]?.cat) return DEFAULT_FILING_META[desc.id].cat;
   const r = String(desc.role || '').toUpperCase();
@@ -56,6 +65,15 @@ export function getBoxCategoryGroup(desc) {
   if (r.includes('TRAY') || r.includes('CLAMSHELL')) return 'TRAY';
   if (r.includes('BAG') || r.includes('SLEEVE') || r.includes('CARRIER')) return 'CARRIER';
   return 'CARTON';
+}
+
+function buildDynamicSizeLabel(params = []) {
+  const list = Array.isArray(params) ? params : [];
+  const keys = new Set(list.map(p => p?.key).filter(Boolean));
+  if (keys.has('L') && keys.has('W') && !keys.has('H')) {
+    return v => `${v.L} × ${v.W} mm`;
+  }
+  return v => `${v.L} × ${v.W} × ${v.H} mm`;
 }
 
 export const BUILTIN_DESCRIPTORS = [
@@ -95,6 +113,10 @@ export function migrateRecord(c) {
     label: String(c.label || c.id),
     labelId: typeof c.labelId === 'string' ? c.labelId.trim() : '',
     roleId: typeof c.roleId === 'string' ? c.roleId.trim() : '',
+    category: (() => {
+      const up = typeof c.category === 'string' ? c.category.trim().toUpperCase() : '';
+      return CATALOG_CATEGORIES.includes(up) ? up : 'CUSTOM';
+    })(),
     bleedMode: c.bleedMode === 'bbox' ? 'bbox' : 'offset',
     params: Array.isArray(c.params) ? c.params : [
       { key: 'L', label: 'Length (L)', unit: 'mm', def: 300, min: 10, max: 2000, step: 1, type: 'number' },
@@ -133,7 +155,7 @@ function recordToDescriptor(rec) {
     roleId,
     defaultRoleId: rec.defaultRoleId || roleId,
     isCustom: true,
-    sizeLabel: v => `${v.L} × ${v.W} × ${v.H} mm`,
+    sizeLabel: buildDynamicSizeLabel(rec.params),
     geometry(v) {
       if (rec.blueprint) {
         return evaluateBlueprint(rec.blueprint, v);
@@ -535,6 +557,15 @@ export function resetAllLocalCatalogData() {
       localStorage.removeItem(BOX_META_OVERRIDES_KEY);
       localStorage.removeItem(CUSTOM_ICONS_KEY);
       localStorage.removeItem(WORKSPACE_CUTOUTS_STORAGE_KEY);
+      localStorage.removeItem(FOLD3D_STORAGE_KEY);
+      localStorage.removeItem(STUDIO3D_HANDOFF_KEY);
+      // Clear any saved Studio drafts
+      const draftKeys = [];
+      for (let i = 0; i < (localStorage.length || 0); i++) {
+        const k = typeof localStorage.key === 'function' ? localStorage.key(i) : null;
+        if (k && k.startsWith(STUDIO_DRAFT_PREFIX)) draftKeys.push(k);
+      }
+      draftKeys.forEach(k => localStorage.removeItem(k));
     }
     initRegistry();
     dispatchRegistryChanged('all', 'reset');
@@ -556,6 +587,7 @@ export function deleteCustomBox(id) {
         deletedIds.push(id);
         localStorage.setItem(DELETED_BUILTINS_KEY, JSON.stringify(deletedIds));
       }
+      deleteFold3DConfig(id);
       registryMap.delete(id);
       dispatchRegistryChanged(id, 'delete');
       return true;
@@ -567,6 +599,7 @@ export function deleteCustomBox(id) {
       return false;
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+    deleteFold3DConfig(id);
     registryMap.delete(id);
     dispatchRegistryChanged(id, 'delete');
     return true;

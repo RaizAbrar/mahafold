@@ -53,13 +53,28 @@ export function ensureSavedState(id, descOrParams = []) {
     ? descOrParams
     : (Array.isArray(descOrParams?.params) ? descOrParams.params : []);
   if (!savedState[id]) {
-    savedState[id] = { L: 120, W: 150, H: 60, bleed: 3 };
+    const seeded = {};
+    paramList.forEach(p => {
+      if (p && p.key && p.def !== undefined) {
+        seeded[p.key] = p.def;
+      }
+    });
+    const hasParamList = paramList.length > 0;
+    const hasHParam = !hasParamList || paramList.some(p => p && p.key === 'H');
+    savedState[id] = {
+      L: seeded.L ?? 120,
+      W: seeded.W ?? 150,
+      ...(hasHParam ? { H: seeded.H ?? 60 } : {}),
+      bleed: seeded.bleed ?? 3,
+      ...seeded
+    };
+  } else {
+    paramList.forEach(p => {
+      if (p && p.key && p.def !== undefined && savedState[id][p.key] === undefined) {
+        savedState[id][p.key] = p.def;
+      }
+    });
   }
-  paramList.forEach(p => {
-    if (p && p.key && p.def !== undefined && savedState[id][p.key] === undefined) {
-      savedState[id][p.key] = p.def;
-    }
-  });
   return savedState[id];
 }
 

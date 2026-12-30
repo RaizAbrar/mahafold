@@ -11,3 +11,13 @@
   from = "/studio/*"
   to = "/tools/studio.html"
   status = 200
+
+[[redirects]]
+  from = "/studio3d"
+  to = "/tools/studio3d.html"
+  status = 200
+
+[[redirects]]
+  from = "/studio3d/*"
+  to = "/tools/studio3d.html"
+  status = 200

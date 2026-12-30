@@ -26,9 +26,13 @@ export function isExportBlockedByConstraints() {
     values[p.key] = getVal(`inp-${p.key}`, NaN);
   });
 
-  const baseActiveParams = curType === 'sleeve'
-    ? ['L', 'W', 'bleed']
-    : (curType === 'trayhollowwall' ? ['L', 'W', 'H', 'rim', 'bleed'] : ['L', 'W', 'H', 'bleed']);
+  const paramKeys = new Set(Array.isArray(desc.params) ? desc.params.map(p => p?.key).filter(Boolean) : []);
+  const hasExplicitParams = paramKeys.size > 0;
+  const baseActiveParams = hasExplicitParams
+    ? ['L', 'W', 'H', 'rim', 'bleed'].filter(k => k === 'bleed' || paramKeys.has(k))
+    : (curType === 'sleeve'
+      ? ['L', 'W', 'bleed']
+      : (curType === 'trayhollowwall' ? ['L', 'W', 'H', 'rim', 'bleed'] : ['L', 'W', 'H', 'bleed']));
   const activeParams = [...baseActiveParams, ...extraDefs.map(p => p.key)];
 
   for (const key of activeParams) {

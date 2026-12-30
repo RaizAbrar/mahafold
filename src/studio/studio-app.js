@@ -5,7 +5,11 @@
 
 import { clamp, round3 } from '../primitives.js';
 import { getOffsetPath } from '../offset-path.js';
-import { saveStudio3DHandoff } from '../viewer3d/fold3d-store.js';
+import {
+  saveStudio3DHandoff,
+  loadStudio3DHandoff,
+  STUDIO3D_HANDOFF_KEY
+} from '../viewer3d/fold3d-store.js';
 import {
   ALLOWED_FUNCS,
   normalizeRule,
@@ -6260,7 +6264,20 @@ function downloadJsDescriptor() {
   showToast(t('st.toast.downloaded', { id: safeId }));
 }
 
+function syncFold3DFromHandoffIfMatching() {
+  const handoff = loadStudio3DHandoff();
+  if (!handoff?.blueprint?.fold3d) return false;
+  const hId = handoff.blueprint.id || '';
+  const curId = blueprint?.id || '';
+  if (hId && curId && hId === curId) {
+    blueprint.fold3d = cloneDeep(handoff.blueprint.fold3d);
+    return true;
+  }
+  return false;
+}
+
 async function saveToCatalog() {
+  syncFold3DFromHandoffIfMatching();
   const safeId = editBoxId || slugifyId(blueprint.id || blueprint.label || 'custom_carton');
   blueprint.id = safeId;
   const label = (blueprint.label || '').trim() || safeId;
@@ -6904,6 +6921,7 @@ function initStudio() {
 
   // Actions
   const handleExportPackage = () => {
+    syncFold3DFromHandoffIfMatching();
     const safeId = slugifyId(blueprint.id || blueprint.label || 'custom_carton');
     blueprint.id = safeId;
     try {
@@ -6923,6 +6941,10 @@ function initStudio() {
   document.getElementById('btn-open-3d-studio')?.addEventListener('click', () => {
     saveStudio3DHandoff(blueprint, liveValues);
     window.open('/tools/studio3d.html?from=studio', '_blank');
+  });
+  window.addEventListener('focus', syncFold3DFromHandoffIfMatching);
+  window.addEventListener('storage', (e) => {
+    if (e.key === STUDIO3D_HANDOFF_KEY) syncFold3DFromHandoffIfMatching();
   });
 
   document.getElementById('btn-save-catalog')?.addEventListener('click', () => {
