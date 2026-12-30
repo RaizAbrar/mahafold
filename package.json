@@ -9,9 +9,11 @@
     },
     "scripts": {
         "build": "node scripts/build.mjs",
+        "build:catalog": "node scripts/build-catalog.mjs",
         "test:generators": "node scripts/test-generators.mjs",
         "test:studio": "node scripts/test-studio.mjs",
-        "test:cutouts": "node scripts/test-cutouts.mjs"
+        "test:cutouts": "node scripts/test-cutouts.mjs",
+        "test:catalog": "node scripts/test-catalog.mjs"
     },
     "dependencies": {
         "animejs": "^4.5.0"

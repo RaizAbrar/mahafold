@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildCatalog } from './build-catalog.mjs';
 
 const root = process.cwd();
 const distDir = path.join(root, 'dist');
@@ -31,4 +32,9 @@ for (const dir of STATIC_DIRS) {
   }
 }
 
+const manifest = await buildCatalog({ outDir: path.join(distDir, 'catalog') });
+console.log(
+  `Built static catalog (${manifest.counts.total} items, ` +
+  `${manifest.counts.withBlueprint} blueprints, ${manifest.counts.with3D} 3D rigs)`
+);
 console.log('Built static publish directory:', distDir);
