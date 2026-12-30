@@ -201,7 +201,15 @@
                 <option value="category" data-i18n="sort.category">Category</option>
               </select>
               <button type="button" class="k-btn" id="btn-catalog-import-pkg" data-i18n="pkg.importBtn">Import .mahafold.json</button>
-              <input type="file" id="inp-catalog-import-pkg" accept=".json,.mahafold.json,application/json" hidden>
+              <input type="file" id="inp-catalog-import-pkg" accept=".json,.mahafold.json,application/json" multiple hidden>
+            </div>
+          </div>
+
+          <div class="pkg-import-banner is-hidden" id="pkg-import-banner" role="status" aria-live="polite">
+            <span class="pkg-import-banner-text" id="pkg-import-banner-text"></span>
+            <div class="pkg-import-banner-actions">
+              <button type="button" class="k-btn k-btn--solid is-hidden" id="btn-pkg-open-imported" data-i18n="pkg.openTemplate">Open Template →</button>
+              <button type="button" class="k-btn k-btn--ghost" id="btn-pkg-banner-close" aria-label="Dismiss">&times;</button>
             </div>
           </div>
 
@@ -1264,6 +1272,32 @@
       <div class="cmd-palette-foot k-micro k-muted">
         <span>↑↓ SELECT · ENTER OPEN · ESC CLOSE</span>
         <span id="cmd-palette-count">0 ITEMS</span>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Template Package Dropzone Overlay -->
+  <div class="pkg-drop-overlay is-hidden" id="pkg-drop-overlay" aria-hidden="true">
+    <strong data-i18n="pkg.dropTitle">DROP .MAHAFOLD.JSON TO IMPORT</strong>
+    <span class="k-micro k-muted" data-i18n="pkg.dropHint">Single or multiple template files supported</span>
+  </div>
+
+  <!-- Template Package ID Conflict Dialog -->
+  <dialog id="pkg-import-conflict-dialog" class="dieline-dialog" aria-labelledby="pkg-conflict-title">
+    <div class="dieline-dialog-inner">
+      <div class="dieline-dialog-head">
+        <span class="k-roletag" data-i18n="pkg.conflictTag">SYS / ID CONFLICT</span>
+      </div>
+      <h3 class="dieline-dialog-title k-head" id="pkg-conflict-title" data-i18n="pkg.conflictTitle">Template Already Exists</h3>
+      <p class="dieline-dialog-desc" id="pkg-conflict-desc"></p>
+      <label class="pkg-conflict-apply is-hidden" id="pkg-conflict-apply-wrap">
+        <input type="checkbox" id="chk-pkg-conflict-all">
+        <span data-i18n="pkg.conflictApplyAll">Apply choice to all remaining conflicts in this batch</span>
+      </label>
+      <div class="dieline-dialog-actions">
+        <button type="button" class="k-btn dialog-btn" id="btn-pkg-conflict-skip" data-i18n="pkg.conflictSkip">Skip</button>
+        <button type="button" class="k-btn dialog-btn" id="btn-pkg-conflict-rename" data-i18n="pkg.conflictKeepBoth">Keep Both</button>
+        <button type="button" class="k-btn k-btn--solid dialog-btn" id="btn-pkg-conflict-overwrite" data-i18n="pkg.conflictOverwrite">Overwrite</button>
       </div>
     </div>
   </dialog>
