@@ -415,6 +415,12 @@ export function getLang() {
   return currentLang;
 }
 
+export function extendDict(extra) {
+  if (!extra || typeof extra !== 'object') return;
+  if (extra.en && typeof extra.en === 'object') Object.assign(DICT.en, extra.en);
+  if (extra.id && typeof extra.id === 'object') Object.assign(DICT.id, extra.id);
+}
+
 export function setLang(nextLang) {
   const normalized = nextLang === 'id' ? 'id' : 'en';
   currentLang = normalized;

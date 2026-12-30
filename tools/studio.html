@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MAHAFOLD — Studio Generator</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>MAHAFOLD — Blueprint Studio</title>
   <script>
     (() => {
       try {
@@ -76,8 +76,8 @@
         content: "";
         width: 6px;
         height: 3px;
-        border-left: 1.8px solid #fff;
-        border-bottom: 1.8px solid #fff;
+        border-left: 1.8px solid var(--accent-ink);
+        border-bottom: 1.8px solid var(--accent-ink);
         transform: rotate(-45deg) translateY(-1px);
       }
     }
@@ -136,7 +136,7 @@
     }
     .st-icon-btn--accent {
       background: var(--accent);
-      color: #fff;
+      color: var(--accent-ink);
       border-color: var(--accent);
       padding: 0 10px;
     }
@@ -282,24 +282,78 @@
     .st-workspace.is-right-collapsed {
       --right-insp-w: 0px;
     }
-    @media (max-width: 960px) {
-      body.st-body {
-        height: auto;
-        overflow: auto;
+    .st-mobile-only {
+      display: none;
+    }
+    .st-rail-btn--inspector-circle {
+      display: inline-grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      min-inline-size: 30px;
+      min-block-size: 30px;
+      margin-top: 4px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      border: 1px solid var(--accent);
+    }
+    @media (hover: hover) {
+      .st-rail-btn--inspector-circle:hover {
+        background: var(--ink);
+        color: var(--bg);
+        border-color: var(--ink);
       }
-      .st-workspace {
-        height: auto;
-        grid-template-columns: 42px minmax(0, 1fr);
-      }
-      .st-drawer,
-      .st-inspector {
-        grid-column: 1 / -1;
-        max-height: 360px;
-      }
-      .st-center {
-        grid-column: 2;
-        min-height: 460px;
-      }
+    }
+    .st-rail-btn--inspector-circle[aria-pressed="true"] {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--ink);
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    .st-mobile-scrim {
+      position: fixed;
+      inset: 0;
+      background: transparent;
+      z-index: 23;
+    }
+    .st-mobile-edit-pill {
+      bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 12px;
+      background: var(--card);
+      color: var(--card-ink);
+      border: 1px solid var(--ink);
+      font: 500 11px/1 var(--f-mono);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      cursor: pointer;
+      white-space: nowrap;
+      z-index: 8;
+    }
+    .st-mobile-actions-popover {
+      width: min(296px, calc(100vw - 16px));
+      padding: 10px;
+      background: var(--panel);
+      border: 1px solid var(--ink);
+      color: var(--ink);
+      flex-direction: column;
+      gap: 8px;
+    }
+    .st-mobile-actions-popover:is(:popover-open, .\:popover-open) {
+      display: flex;
+    }
+    .st-mob-act-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .st-mob-act-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
     }
 
     /* ---------- Left Vertical Icon Rail (42px) ---------- */
@@ -564,6 +618,101 @@
       fill: none;
       pointer-events: none;
     }
+    .cutout-hit-path {
+      stroke: transparent;
+      stroke-width: 8;
+      fill: none;
+      cursor: pointer;
+    }
+    .cutout-hit-path:hover {
+      stroke: color-mix(in srgb, var(--accent) 42%, transparent);
+    }
+    .cutout-selected-highlight {
+      stroke: var(--accent);
+      stroke-width: 2.2;
+      stroke-dasharray: 3 1.5;
+      fill: color-mix(in srgb, var(--accent) 10%, transparent);
+      pointer-events: none;
+    }
+    .st-dirty-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      background: var(--st-warn);
+      border: 1px solid var(--ink);
+      margin-left: 5px;
+      vertical-align: middle;
+    }
+    .st-draft-banner {
+      position: absolute;
+      top: 52px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 8;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      background: var(--card);
+      color: var(--card-ink);
+      border: 1px solid var(--accent);
+      font: 500 11px/1.2 var(--f-body);
+      max-width: calc(100% - 20px);
+      flex-wrap: wrap;
+    }
+    .ref-calib-bar {
+      position: absolute;
+      top: 48px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 7;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      background: var(--panel);
+      border: 1px solid var(--ink);
+      max-width: calc(100% - 20px);
+      overflow-x: auto;
+      scrollbar-width: none;
+      font: 500 10.5px/1 var(--f-mono);
+      white-space: nowrap;
+    }
+    .ref-calib-bar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--ink-2);
+    }
+    .ref-calib-inp {
+      width: 48px;
+      padding: 2px 4px;
+      font: 500 10.5px/1.2 var(--f-mono);
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 0;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .ref-calib-range {
+      width: 68px;
+      accent-color: var(--accent);
+    }
+    .st-icon-preview-box {
+      width: 40px;
+      height: 40px;
+      flex: none;
+      display: inline-grid;
+      place-items: center;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      color: var(--ink);
+    }
+    .st-icon-preview-box svg {
+      width: 28px;
+      height: 28px;
+    }
 
     /* Floating Pills on Canvas */
     .floating-pill {
@@ -574,8 +723,7 @@
       gap: 4px;
       padding: 4px 6px;
       background: var(--panel);
-      border: 1px solid var(--line);
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+      border: 1px solid var(--ink);
     }
     .floating-pill--top {
       top: 10px;
@@ -775,8 +923,8 @@
       min-height: 0;
       margin: 0;
       padding: 10px;
-      background: #141311;
-      color: #EDE9E1;
+      background: var(--card);
+      color: var(--card-ink);
       border: 1px solid var(--line);
       font: 400 11.5px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
       overflow: auto;
@@ -990,6 +1138,104 @@
       color: var(--accent-text);
     }
 
+    /* Condition Row (IF / Aktif Jika) & Branch Switcher */
+    .cond-row {
+      display: grid;
+      grid-template-columns: minmax(0, 82px) minmax(0, 1fr);
+      align-items: center;
+      gap: 6px;
+      min-height: 26px;
+    }
+    .cond-badge {
+      flex: none;
+      border-left: 1px solid var(--line-soft);
+      padding: 0 5px;
+      font: 600 9.5px/1 var(--f-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+    .cond-badge.is-true {
+      color: var(--accent-text);
+    }
+    .cond-badge.is-err {
+      color: var(--st-danger);
+    }
+    .branch-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .branch-row {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      border: 1px solid var(--line-soft);
+      background: var(--panel);
+      padding: 3px 4px;
+    }
+    .branch-row.is-editing {
+      border-color: var(--accent);
+      outline: 1px solid var(--accent);
+    }
+    .branch-select-btn {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: transparent;
+      color: var(--ink);
+      border: 0;
+      padding: 2px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .branch-select-text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .branch-name {
+      font: 500 11px/1.2 var(--f-body);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .branch-cond {
+      font: 500 10px/1.1 var(--f-mono);
+      color: var(--ink-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .branch-tag {
+      flex: none;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink-2);
+      padding: 1px 4px;
+      font: 600 9.5px/1.1 var(--f-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .branch-live {
+      flex: none;
+      border: 1px solid var(--line-soft);
+      background: var(--bg);
+      color: var(--ink-2);
+      padding: 1px 4px;
+      font: 600 9.5px/1.1 var(--f-mono);
+      text-transform: uppercase;
+    }
+    .branch-live.is-active {
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+
     /* Accordion Custom Steps */
     .step-item {
       border: 1px solid var(--line-soft);
@@ -1030,6 +1276,32 @@
       display: flex;
       flex-direction: column;
       gap: 5px;
+    }
+    .ef-add-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+    }
+    .sub-step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 4px;
+    }
+    .sub-step-item {
+      border: 1px solid var(--line-soft);
+      background: var(--panel);
+    }
+    .sub-step-item.is-open {
+      border-color: var(--accent);
+    }
+    .sub-step-body {
+      padding: 6px;
+      border-top: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      background: var(--bg);
     }
     .dir-icon-bar {
       display: grid;
@@ -1099,8 +1371,16 @@
     @supports not (position-area: block-end) {
       .anchored-pop {
         position: fixed;
-        inset: auto;
-        margin: 0;
+        inset: 0;
+        margin: auto;
+        max-height: min(75svh, 460px);
+      }
+      @media (max-width: 640px) {
+        .anchored-pop {
+          inset: calc(48px + env(safe-area-inset-top, 0px)) 8px auto 8px;
+          width: auto;
+          margin: 0;
+        }
       }
     }
     .pop-chips {
@@ -1184,13 +1464,564 @@
       font-size: 11px;
       color: var(--st-danger);
     }
+
+    /* ---------- Mobile CAD Shell Overrides (must follow desktop base rules) ---------- */
+    @media (max-width: 960px) {
+      .st-desktop-only {
+        display: none !important;
+      }
+      .st-mobile-only {
+        display: inline-flex;
+      }
+      .st-rail-btn--mobile-insp {
+        display: inline-grid;
+      }
+      body.st-body {
+        height: 100dvh;
+        overflow: hidden;
+      }
+      .st-topbar {
+        min-block-size: 44px;
+        height: 44px;
+        padding: 0 max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
+        gap: 6px;
+      }
+      .st-top-left {
+        gap: 4px;
+        flex: none;
+      }
+      .st-top-center {
+        flex: 1 1 auto;
+        min-width: 0;
+        justify-content: center;
+      }
+      .st-top-right {
+        gap: 4px;
+        flex: none;
+      }
+      .st-brand span,
+      #hdr-box-chip,
+      #health-pill {
+        display: none;
+      }
+      .st-tablist [role="tab"] {
+        padding: 0 7px;
+        font-size: 10px;
+        height: 30px;
+      }
+      .st-tablist [role="tab"] span {
+        display: inline;
+      }
+      .st-workspace {
+        position: relative;
+        height: calc(100dvh - 44px);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) calc(48px + env(safe-area-inset-bottom, 0px));
+        overflow: hidden;
+      }
+      .st-center {
+        grid-row: 1;
+        grid-column: 1;
+        min-height: 0;
+        width: 100%;
+      }
+      .st-rail {
+        grid-row: 2;
+        grid-column: 1;
+        flex-direction: row;
+        justify-content: space-around;
+        align-items: stretch;
+        padding: 0 max(4px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(4px, env(safe-area-inset-left, 0px));
+        gap: 2px;
+        border-right: 0;
+        border-top: 1px solid var(--line);
+        z-index: 25;
+        overflow: hidden;
+      }
+      .st-rail .st-rail-btn {
+        flex: 1 1 0;
+        width: auto;
+        min-inline-size: 0;
+        min-block-size: 46px;
+        height: 100%;
+      }
+      .st-drawer,
+      .st-inspector {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+        height: 58svh;
+        max-height: 58svh;
+        width: 100%;
+        border: 0;
+        border-top: 1.5px solid var(--ink);
+        z-index: 24;
+        transform: translateY(105%);
+        transition: transform 160ms var(--ease);
+        pointer-events: none;
+        visibility: hidden;
+      }
+      .st-pane-scroll {
+        overscroll-behavior: contain;
+        scroll-padding-bottom: 16px;
+      }
+      .st-workspace.is-mobile-left-open .st-drawer,
+      .st-workspace.is-mobile-right-open .st-inspector {
+        transform: translateY(0);
+        pointer-events: auto;
+        visibility: visible;
+      }
+      #btn-expand-right {
+        display: none !important;
+      }
+      .floating-pill--top {
+        top: 6px;
+        max-width: calc(100% - 12px);
+        flex-wrap: nowrap;
+        overflow-x: auto;
+      }
+      .floating-pill .st-icon-btn {
+        flex: none;
+        padding: 0 8px;
+      }
+      .floating-pill--top .st-icon-btn::after {
+        inset: -2px;
+      }
+      .floating-pill--bottom {
+        bottom: 48px;
+        max-width: calc(100% - 12px);
+      }
+      .st-toast {
+        display: none;
+      }
+    }
+    @media (max-width: 960px), (pointer: coarse) {
+      .st-icon-btn {
+        position: relative;
+        min-inline-size: 36px;
+        min-block-size: 36px;
+      }
+      .st-icon-btn::after {
+        content: "";
+        position: absolute;
+        inset: -4px;
+      }
+      .dim-pill-input,
+      .stress-dim-inp,
+      .smart-inp,
+      .c-input,
+      .c-select,
+      .c-textarea {
+        font-size: max(16px, 1em);
+      }
+      .edge-hit-line,
+      .fold-hit-line {
+        stroke-width: 22px;
+        vector-effect: non-scaling-stroke;
+      }
+      .st-viewport {
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+    }
+    @media (max-width: 430px) {
+      .st-tablist [role="tab"] span {
+        display: none;
+      }
+      .st-tablist [role="tab"] {
+        padding: 0 9px;
+      }
+      #btn-save-catalog span {
+        display: inline;
+      }
+    }
+
+    /* ---------- New Studio UI Refinement Overrides (Strict Kern Tokens) ---------- */
+    .st-canvas-tools {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 8;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .st-gear-btn {
+      width: 34px;
+      height: 34px;
+      min-inline-size: 34px;
+      min-block-size: 34px;
+      padding: 0;
+      background: var(--panel);
+      border: 1px solid var(--ink);
+    }
+    .st-top-overlays {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 7;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      max-width: calc(100% - 140px);
+      pointer-events: none;
+    }
+    .st-top-overlays > * {
+      position: static;
+      transform: none;
+      pointer-events: auto;
+      max-width: 100%;
+    }
+    .gear-popover {
+      width: min(304px, calc(100vw - 16px));
+      padding: 0;
+      background: var(--panel);
+      border: 1px solid var(--ink);
+      color: var(--ink);
+      flex-direction: column;
+    }
+    .gear-popover:is(:popover-open, .\:popover-open) {
+      display: flex;
+    }
+    .gear-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      border-bottom: 1px solid var(--line);
+    }
+    .gear-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px;
+    }
+    .gear-col--right {
+      border-left: 1px solid var(--line);
+    }
+    .gear-toggle-btn {
+      width: 100%;
+      justify-content: flex-start;
+      gap: 7px;
+      min-block-size: 28px;
+      padding: 0 9px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink);
+      text-transform: lowercase;
+      font: 500 11.5px/1 var(--f-mono);
+    }
+    .gear-toggle-btn[aria-pressed="true"] {
+      background: var(--card);
+      color: var(--card-ink);
+      border-color: var(--accent);
+      outline: 1px solid var(--accent);
+    }
+    .gear-overlay-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .gear-overlay-btn {
+      flex: 1;
+      justify-content: flex-start;
+      gap: 6px;
+      min-block-size: 28px;
+      padding: 0 9px;
+      background: var(--card);
+      color: var(--card-ink);
+      border: 1px solid var(--accent);
+      text-transform: lowercase;
+      font: 500 11.5px/1 var(--f-mono);
+    }
+    .gear-plus {
+      font: 700 13px/1 var(--f-mono);
+      color: var(--card-ink);
+    }
+    .gear-clear-btn {
+      min-inline-size: 26px;
+      min-block-size: 28px;
+      padding: 0;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--st-danger);
+    }
+    .gear-zoom-row {
+      display: grid;
+      grid-template-columns: 78px minmax(0, 1fr);
+      align-items: center;
+    }
+    .gear-zoom-lbl {
+      padding: 8px 10px;
+      font: 500 11px/1 var(--f-mono);
+      text-transform: lowercase;
+      color: var(--ink-2);
+      border-right: 1px solid var(--line);
+    }
+    .gear-zoom-ctrls {
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      padding: 4px 6px;
+      gap: 2px;
+    }
+    .gear-zoom-val {
+      font-variant-numeric: tabular-nums;
+      min-inline-size: 46px;
+      justify-content: center;
+    }
+
+    /* 2-Row Dimension Table Bar */
+    .floating-pill--bottom.dim-table-bar {
+      padding: 0;
+      gap: 0;
+      align-items: stretch;
+      background: var(--panel);
+      border: 1px solid var(--ink);
+      bottom: 10px;
+    }
+    .dim-table-group {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--line);
+    }
+    .dim-table-group:last-child {
+      border-right: 0;
+    }
+    .dim-table-heads {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0;
+      border-bottom: 1px solid var(--line);
+      background: var(--bg);
+    }
+    .dim-table-head {
+      padding: 4px 8px;
+      font: 500 10px/1 var(--f-mono);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--ink-2);
+      text-align: center;
+      white-space: nowrap;
+      min-width: 68px;
+    }
+    .dim-table-head--sep {
+      min-width: 14px;
+      padding: 4px 0;
+      font: 500 10px/1 var(--f-mono);
+      color: var(--ink-2);
+      text-align: center;
+    }
+    .dim-table-inputs {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0;
+      padding: 5px 6px;
+    }
+    .dim-table-cell {
+      display: flex;
+      justify-content: center;
+      min-width: 68px;
+      padding: 0 4px;
+    }
+    .dim-table-cell--spacer {
+      min-width: 14px;
+    }
+    .dim-table-lbl-short {
+      display: none;
+    }
+    .dim-table-bar .dim-pill-input {
+      width: 60px;
+      padding: 3px 4px;
+      border: 1px solid var(--ink);
+      background: var(--panel);
+      font-size: 12px;
+    }
+
+    /* Overlay Offsets (No Collision w/ 2-Row Dimension Bar) */
+    .st-toast {
+      bottom: 80px;
+      transition: opacity 160ms var(--ease);
+    }
+    .guardrail-banner {
+      bottom: 80px;
+    }
+
+    /* Collapsible Tree Groups */
+    .tree-panel-row--collapsible {
+      padding: 3px 4px;
+    }
+    .tree-group-toggle {
+      width: 20px;
+      height: 22px;
+      min-inline-size: 20px;
+      min-block-size: 22px;
+      padding: 0;
+      display: inline-grid;
+      place-items: center;
+      background: transparent;
+      border: 0;
+      color: var(--ink-2);
+      cursor: pointer;
+      flex: none;
+    }
+    .tree-group-toggle:hover {
+      color: var(--ink);
+    }
+    .tree-chev {
+      display: inline-block;
+      font-size: 10px;
+      line-height: 1;
+      transition: transform 120ms var(--ease);
+    }
+    .tree-group.is-collapsed > .tree-panel-row .tree-chev {
+      transform: rotate(-90deg);
+    }
+    .tree-group-body {
+      display: flex;
+      flex-direction: column;
+    }
+    .tree-group.is-collapsed > .tree-group-body,
+    .tree-group.is-collapsed > .tree-children {
+      display: none;
+    }
+    .tree-seam-head-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 2px 3px;
+      background: transparent;
+      border: 0;
+      color: var(--ink);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    /* Desktop Measure Tool */
+    .st-viewport.is-measuring {
+      cursor: crosshair;
+    }
+    .measure-line {
+      stroke: var(--accent);
+      stroke-width: 1.4;
+      stroke-dasharray: 4 2;
+      pointer-events: none;
+      vector-effect: non-scaling-stroke;
+    }
+    .measure-snap-dot {
+      fill: var(--accent);
+      stroke: var(--accent-ink);
+      stroke-width: 1.2;
+      pointer-events: none;
+    }
+    .measure-readout {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 8;
+      padding: 5px 10px;
+      background: var(--card);
+      color: var(--card-ink);
+      border: 1px solid var(--accent);
+      font: 500 11px/1.2 var(--f-mono);
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+
+    /* Mobile Adjustments */
+    @media (max-width: 960px) {
+      .st-rail .st-rail-btn--inspector-circle {
+        flex: none;
+        width: 38px;
+        height: 38px;
+        min-inline-size: 38px;
+        min-block-size: 38px;
+        margin: auto 4px;
+        border-radius: 999px;
+      }
+      .st-top-overlays {
+        top: 50px;
+        left: 8px;
+        right: 8px;
+        transform: none;
+        max-width: none;
+      }
+      .floating-pill--bottom.dim-table-bar {
+        bottom: 0;
+        left: 0;
+        right: 0;
+        transform: none;
+        max-width: none;
+        width: 100%;
+        border-left: 0;
+        border-right: 0;
+        border-bottom: 0;
+        overflow-x: auto;
+        justify-content: flex-start;
+      }
+      .dim-table-group {
+        flex: 1 0 auto;
+      }
+      .dim-table-lbl-full {
+        display: none;
+      }
+      .dim-table-lbl-short {
+        display: inline;
+      }
+      .dim-table-head,
+      .dim-table-cell {
+        min-width: 54px;
+        padding-left: 3px;
+        padding-right: 3px;
+      }
+      .dim-table-bar .dim-pill-input {
+        width: 52px;
+        font-size: max(16px, 1em);
+        padding: 3px 2px;
+      }
+      .st-mobile-edit-pill {
+        bottom: 72px;
+      }
+      .guardrail-banner {
+        bottom: 112px;
+        left: 8px;
+        right: 8px;
+        max-width: none;
+        text-align: center;
+      }
+      .st-toast {
+        display: block;
+        top: 10px;
+        bottom: auto;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: calc(100% - 104px);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        opacity: 0;
+      }
+      .st-toast.is-visible {
+        opacity: 0.96;
+      }
+      .st-rail {
+        align-items: center;
+      }
+    }
   </style>
 </head>
 <body class="st-body">
-  <!-- COMPACT SINGLE TOPBAR (42px) -->
+<!-- COMPACT SINGLE TOPBAR (42px) -->
   <header class="st-topbar">
     <div class="st-top-left">
-      <a href="/#/" class="st-icon-btn st-icon-btn--outlined" aria-label="Back to MAHAFOLD" title="Back to MAHAFOLD">
+      <a href="/#/studio" class="st-icon-btn st-icon-btn--outlined" data-i18n-aria="st.nav.backHubAria" data-i18n-title="st.nav.backHubTitle" aria-label="Back to Studio Hub" title="Back to Studio Hub">
         <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
           <path d="M12 4L6 10l6 6"></path>
           <path d="M6 10h10"></path>
@@ -1204,105 +2035,116 @@
         </svg>
         <span>STUDIO</span>
       </a>
-      <span class="st-chip" id="hdr-box-chip">DL-STU-001</span>
+      <span class="st-chip" id="hdr-box-chip">DL-STU-001</span><span class="st-dirty-dot" id="hdr-dirty-dot" data-i18n-title="st.dirty.title" title="Unsaved changes to catalog" hidden></span>
 
-      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-tpl-trigger" popovertarget="tpl-popover" aria-label="Muat Template Awal" title="Muat Template Awal">
-        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <rect x="2.5" y="5.5" width="4" height="9"></rect>
-          <rect x="6.5" y="5.5" width="7" height="9"></rect>
-          <rect x="13.5" y="5.5" width="4" height="9"></rect>
-          <path d="M6.5 5.5v-3h7v3" stroke-dasharray="2 1.5"></path>
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-tpl-trigger" popovertarget="tpl-popover" data-i18n-aria="st.tpl.triggerAria" data-i18n-title="st.tpl.triggerTitle" aria-label="Load Starter Template" title="Load Starter Template" style="gap:3px;padding:0 6px;">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+          <path d="M11 6v14M4 13h14"></path>
+          <circle cx="17.5" cy="6.5" r="2.6" fill="var(--accent)" stroke="none"></circle>
         </svg>
-        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-          <path d="M3 4.5l3 3 3-3"></path>
+        <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <path d="M2.5 4.2L6 7.8l3.5-3.6"></path>
         </svg>
       </button>
     </div>
 
     <div class="st-top-center">
-      <div class="st-tablist" role="tablist" aria-label="Mode Tampilan Tengah" id="center-tablist">
-        <button type="button" role="tab" id="view-tab-canvas" aria-selected="true" tabindex="0" data-panel="view-panel-canvas" title="Kanvas Dieline Live">
+      <div class="st-tablist" role="tablist" data-i18n-aria="st.tabs.aria" aria-label="Center View Mode" id="center-tablist">
+        <button type="button" role="tab" id="view-tab-canvas" aria-selected="true" tabindex="0" data-panel="view-panel-canvas" data-i18n-title="st.tabs.canvasTitle" title="Live Dieline Canvas">
           <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <rect x="3" y="6" width="14" height="8"></rect>
             <path d="M7 6V3.5h6V6M7 14v2.5h6V14" stroke-dasharray="2 1.5"></path>
           </svg>
-          <span>Kanvas</span>
+          <span data-i18n="st.tabs.canvas">Canvas</span>
         </button>
-        <button type="button" role="tab" id="view-tab-stress" aria-selected="false" tabindex="-1" data-panel="view-panel-stress" title="Tes 6 Ukuran Ekstrem">
+        <button type="button" role="tab" id="view-tab-stress" aria-selected="false" tabindex="-1" data-panel="view-panel-stress" data-i18n-title="st.tabs.stressTitle" title="Test 6 Extreme Sizes">
           <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <rect x="2.5" y="3" width="6" height="5.5"></rect>
             <rect x="11.5" y="3" width="6" height="5.5"></rect>
             <rect x="2.5" y="11.5" width="6" height="5.5"></rect>
             <rect x="11.5" y="11.5" width="6" height="5.5"></rect>
           </svg>
-          <span>6 Uji</span>
+          <span data-i18n="st.tabs.stress">6 Tests</span>
         </button>
-        <button type="button" role="tab" id="view-tab-code" aria-selected="false" tabindex="-1" data-panel="view-panel-code" title="Preview Kode Generator .js">
+        <button type="button" role="tab" id="view-tab-code" aria-selected="false" tabindex="-1" data-panel="view-panel-code" data-i18n-title="st.tabs.codeTitle" title="Preview Generated .js Code">
           <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path d="M7 6L3 10l4 4M13 6l4 4-4 4M11 4l-2 12"></path>
           </svg>
-          <span>Kode</span>
+          <span data-i18n="st.tabs.code">Code</span>
         </button>
       </div>
 
-      <div class="st-health-pill" id="health-pill" data-health="ok" title="Status Validasi 6 Ukuran & Ukuran Bentangan">
+      <div class="st-health-pill" id="health-pill" data-health="ok" data-i18n-title="st.health.title" title="6-Size Validation Status &amp; Open Sheet Size">
         <span class="st-health-dot" aria-hidden="true"></span>
         <span id="health-text">6/6</span>
         <span id="sheet-metrics" class="k-muted">0&times;0</span>
       </div>
     </div>
 
-    <div class="st-top-right" role="toolbar" focusgroup="toolbar wrap" aria-label="Aksi Studio" id="top-action-toolbar">
-      <button type="button" class="st-icon-btn" id="btn-undo" aria-disabled="true" aria-label="Urungkan perubahan" title="Urungkan (Ctrl+Z)">
+    <div class="st-top-right" role="toolbar" focusgroup="toolbar wrap" data-i18n-aria="st.toolbar.aria" aria-label="Studio Actions" id="top-action-toolbar">
+      <button type="button" class="st-icon-btn st-desktop-only" id="btn-undo" aria-disabled="true" data-i18n-aria="st.act.undoAria" data-i18n-title="st.act.undoTitle" aria-label="Undo change" title="Undo (Ctrl+Z)">
         <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <path d="M6 7H3V4"></path>
           <path d="M3.5 7A7 7 0 1 1 5 15"></path>
         </svg>
       </button>
-      <button type="button" class="st-icon-btn" id="btn-redo" aria-disabled="true" aria-label="Ulangi perubahan" title="Ulangi (Ctrl+Y)">
+      <button type="button" class="st-icon-btn st-desktop-only" id="btn-redo" aria-disabled="true" data-i18n-aria="st.act.redoAria" data-i18n-title="st.act.redoTitle" aria-label="Redo change" title="Redo (Ctrl+Y)">
         <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <path d="M14 7h3V4"></path>
           <path d="M16.5 7A7 7 0 1 0 15 15"></path>
         </svg>
       </button>
 
-      <span class="st-sep" role="separator" aria-orientation="vertical"></span>
+      <span class="st-sep st-desktop-only" role="separator" aria-orientation="vertical"></span>
 
-      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-open-import" aria-label="Buka file .js atau JSON" title="Buka File .js / JSON">
+      <button type="button" class="st-icon-btn st-icon-btn--outlined st-desktop-only" id="btn-open-import" data-i18n-aria="st.act.openAria" data-i18n-title="st.act.openTitle" aria-label="Open .js or JSON file" title="Open File .js / JSON">
         <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <path d="M2.5 5.5h5l2 2h8v8.5h-15z"></path>
           <path d="M10 13.5V9.5M8 11.5l2-2 2 2"></path>
         </svg>
       </button>
-      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-download-js" aria-label="Download file generator .js" title="Download File .js">
+      <button type="button" class="st-icon-btn st-icon-btn--outlined st-desktop-only" id="btn-open-3d-studio" hidden data-i18n-aria="st.act.open3dAria" data-i18n-title="st.act.open3dTitle" aria-label="Open in 3D Studio" title="Open in 3D Studio">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M10 2.5L17 6.5v7L10 17.5 3 13.5v-7z"></path>
+          <path d="M10 10v7.5M10 10l7-3.5M10 10L3 6.5"></path>
+        </svg>
+        <span>3D</span>
+      </button>
+      <button type="button" class="st-icon-btn st-icon-btn--outlined st-desktop-only" id="btn-download-js" data-i18n-aria="st.act.downloadAria" data-i18n-title="st.act.downloadTitle" aria-label="Download .js generator file" title="Download .js File">
         <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <path d="M10 3v9.5M6.5 9.5L10 13l3.5-3.5"></path>
           <path d="M3.5 14v2.5h13V14"></path>
         </svg>
         <span>.js</span>
       </button>
-      <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-save-catalog" aria-label="Simpan ke Katalog Lokal MAHAFOLD" title="Simpan ke Katalog Lokal MAHAFOLD">
+      <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-save-catalog" data-i18n-aria="st.act.saveAria" data-i18n-title="st.act.saveTitle" aria-label="Save to MAHAFOLD Catalog" title="Save to MAHAFOLD Catalog">
         <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
           <rect x="3" y="3" width="14" height="14"></rect>
           <path d="M6.5 10.5l2.5 2.5 4.5-5"></path>
         </svg>
-        <span>Simpan</span>
+        <span data-i18n="st.act.save">Save</span>
       </button>
 
-      <span class="st-sep" role="separator" aria-orientation="vertical"></span>
+      <span class="st-sep st-desktop-only" role="separator" aria-orientation="vertical"></span>
 
-      <a href="/#/dieline" class="st-icon-btn st-icon-btn--outlined" title="Open Dieline Generator">Dieline</a>
-      <a href="/#/manager" class="st-icon-btn st-icon-btn--outlined" title="Open Packaging Manager">Manager</a>
+      <a href="/tools/importer.html" class="st-icon-btn st-icon-btn--outlined st-desktop-only" data-i18n-title="st.act.importerTitle" title="Open SVG Importer">Importer</a>
+      <a href="/#/studio/catalog" class="st-icon-btn st-icon-btn--outlined st-desktop-only" data-i18n-title="st.act.managerTitle" title="Open Packaging Manager">Manager</a>
 
-      <div class="k-seg" role="group" aria-label="Language Switch" style="height:28px;">
+      <div class="k-seg st-desktop-only" role="group" aria-label="Language Switch" style="height:28px;">
         <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true" style="padding:0 7px;">EN</button>
         <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false" style="padding:0 7px;">ID</button>
       </div>
 
-      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-theme-toggle" aria-label="Toggle Light or Dark theme" title="Toggle Theme (Light / Dark)">
+      <button type="button" class="st-icon-btn st-icon-btn--outlined st-desktop-only" id="btn-theme-toggle" aria-label="Toggle Light or Dark theme" title="Toggle Theme (Light / Dark)">
         <svg id="theme-icon-svg" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <circle cx="10" cy="10" r="3.5"></circle>
           <path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4"></path>
+        </svg>
+      </button>
+
+      <button type="button" class="st-icon-btn st-icon-btn--outlined st-mobile-only" id="btn-st-mobile-menu" popovertarget="st-mobile-actions-popover" data-i18n-aria="st.act.mobileMenuAria" data-i18n-title="st.act.mobileMenuTitle" aria-label="Studio Actions Menu" title="Studio Actions Menu">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M3 5h14M3 10h14M3 15h14"></path>
         </svg>
       </button>
     </div>
@@ -1310,50 +2152,59 @@
 
   <!-- MAIN 100dvh WORKSPACE -->
   <div class="st-workspace" id="st-workspace">
-    <!-- FAR-LEFT VERTICAL ICON RAIL (42px) -->
-    <nav class="st-rail" id="left-icon-rail" role="toolbar" aria-orientation="vertical" focusgroup="toolbar wrap block" aria-label="Navigasi Struktur">
-      <button type="button" class="st-rail-btn" id="rail-btn-structure" data-section="structure" aria-pressed="true" aria-label="Panel &amp; Sisi Flap" title="Panel Utama &amp; Sisi Flap">
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <rect x="2" y="6" width="4" height="8"></rect>
-          <rect x="6" y="6" width="6" height="8"></rect>
-          <rect x="12" y="6" width="4" height="8"></rect>
-          <path d="M6 6V3.5h6V6M12 14v2.5h4V14" stroke-dasharray="2 1.2"></path>
+    <div class="st-mobile-scrim" id="st-mobile-scrim" hidden></div>
+    <!-- FAR-LEFT VERTICAL ICON RAIL (42px desktop / bottom 5-tab bar mobile) -->
+    <nav class="st-rail" id="left-icon-rail" role="toolbar" aria-orientation="vertical" focusgroup="toolbar wrap block" data-i18n-aria="st.rail.aria" aria-label="Structure Navigation">
+      <button type="button" class="st-rail-btn" id="rail-btn-structure" data-section="structure" aria-pressed="true" data-i18n-aria="st.rail.structureAria" data-i18n-title="st.rail.structureTitle" aria-label="Panels &amp; Flap Edges" title="Main Panels &amp; Flap Edges">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" stroke-width="1.8"></rect>
+          <line x1="12" y1="4" x2="12" y2="20" stroke-width="1.6"></line>
+          <text x="7.5" y="15" text-anchor="middle" fill="currentColor" stroke="none" font-family="Inter, sans-serif" font-size="8.5" font-weight="600">A</text>
+          <text x="16.5" y="15" text-anchor="middle" fill="currentColor" stroke="none" font-family="Inter, sans-serif" font-size="8.5" font-weight="600">B</text>
         </svg>
       </button>
-      <button type="button" class="st-rail-btn" id="rail-btn-folds" data-section="folds" aria-pressed="false" aria-label="Garis Lipat &amp; Lubang Dalam" title="Garis Lipat Antar Panel &amp; Lubang Dalam">
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <rect x="3" y="3" width="14" height="14"></rect>
-          <path d="M3 10h14" stroke-dasharray="2.5 2"></path>
-          <path d="M6.5 6.5L13.5 13.5" stroke-dasharray="2.2 1.8"></path>
-          <circle cx="10" cy="10" r="2.2"></circle>
+      <button type="button" class="st-rail-btn" id="rail-btn-folds" data-section="folds" aria-pressed="false" data-i18n-aria="st.rail.foldsAria" data-i18n-title="st.rail.foldsTitle" aria-label="Fold Lines &amp; Inner Cutouts" title="Inter-Panel Folds &amp; Inner Cutouts">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" stroke-width="1.8"></rect>
+          <line x1="4" y1="20" x2="20" y2="4" stroke-width="1.8"></line>
+          <line x1="4" y1="12.5" x2="12.5" y2="4" stroke-width="1.5" stroke-dasharray="2.4 2.2"></line>
+          <line x1="11.5" y1="20" x2="20" y2="11.5" stroke-width="1.5" stroke-dasharray="2.4 2.2"></line>
         </svg>
       </button>
-      <button type="button" class="st-rail-btn" id="rail-btn-vars" data-section="vars" aria-pressed="false" aria-label="Parameter Input &amp; Variabel Rumus (fx)" title="Parameter Input &amp; Variabel Rumus (fx)">
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-          <path d="M9.5 4.5C8 4.5 7 5.5 7 7v7.5c0 1.2-.8 2-2 2"></path>
-          <path d="M4.5 9.5h5"></path>
-          <path d="M11.5 9.5l4.5 5.5M16 9.5L11.5 15"></path>
+      <button type="button" class="st-rail-btn" id="rail-btn-vars" data-section="vars" aria-pressed="false" data-i18n-aria="st.rail.varsAria" data-i18n-title="st.rail.varsTitle" aria-label="Input Parameters &amp; Formula Variables (fx)" title="Input Parameters &amp; Formula Variables (fx)">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" stroke-width="1.8"></rect>
+          <text x="12" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-family="Georgia, serif" font-style="italic" font-size="11.5" font-weight="600">Fx</text>
         </svg>
       </button>
-      <button type="button" class="st-rail-btn" id="rail-btn-meta" data-section="meta" aria-pressed="false" aria-label="Info Katalog &amp; Batas Ukuran" title="Info Katalog &amp; Aturan Batas">
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <path d="M3 4.5h10.5l3.5 3.5v8.5H3z"></path>
-          <path d="M6.5 9h7M6.5 12.5h5"></path>
+      <button type="button" class="st-rail-btn" id="rail-btn-meta" data-section="meta" aria-pressed="false" data-i18n-aria="st.rail.metaAria" data-i18n-title="st.rail.metaTitle" aria-label="Catalog Info &amp; Size Limits" title="Catalog Info &amp; Limit Rules">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" stroke-width="1.8"></rect>
+          <line x1="7.5" y1="9" x2="16.5" y2="9" stroke-width="1.6"></line>
+          <line x1="7.5" y1="12.5" x2="16.5" y2="12.5" stroke-width="1.6"></line>
+          <line x1="7.5" y1="16" x2="13.5" y2="16" stroke-width="1.6"></line>
+        </svg>
+      </button>
+      <button type="button" class="st-rail-btn st-rail-btn--inspector-circle" id="rail-btn-inspector" data-section="inspector" aria-pressed="false" data-i18n-aria="st.rail.inspectorAria" data-i18n-title="st.rail.inspectorTitle" aria-label="Toggle Side Inspector" title="Toggle Side Inspector">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <polygon points="12,5 17.5,11 6.5,11" fill="currentColor" stroke="none"></polygon>
+          <line x1="6" y1="14.5" x2="18" y2="14.5" stroke-width="2"></line>
+          <line x1="6" y1="18.2" x2="18" y2="18.2" stroke-width="2"></line>
         </svg>
       </button>
     </nav>
 
     <!-- LEFT COLLAPSIBLE DRAWER (224px) -->
-    <aside class="st-drawer" id="st-left-drawer" aria-label="Struktur Kemasan">
+    <aside class="st-drawer" id="st-left-drawer" data-i18n-aria="st.drawer.aria" aria-label="Packaging Structure">
       <div class="st-pane-head">
-        <h2 class="st-pane-title" id="left-drawer-title">Panel &amp; Sisi</h2>
+        <h2 class="st-pane-title" id="left-drawer-title" data-i18n="st.drawer.titleStructure">Panels &amp; Edges</h2>
         <div style="display:flex;align-items:center;gap:2px;">
-          <button type="button" class="st-icon-btn" id="btn-left-add" aria-label="Tambah item" title="Tambah item baru" hidden>
+          <button type="button" class="st-icon-btn" id="btn-left-add" data-i18n-aria="st.drawer.addAria" data-i18n-title="st.drawer.addTitle" aria-label="Add item" title="Add new item" hidden>
             <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <path d="M10 4v12M4 10h12"></path>
             </svg>
           </button>
-          <button type="button" class="st-icon-btn" id="btn-collapse-left" aria-label="Sembunyikan panel kiri" title="Tutup Panel Kiri">
+          <button type="button" class="st-icon-btn" id="btn-collapse-left" data-i18n-aria="st.drawer.collapseAria" data-i18n-title="st.drawer.collapseTitle" aria-label="Hide left panel" title="Close Left Panel">
             <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <path d="M12 5l-5 5 5 5M16 5l-5 5 5 5"></path>
             </svg>
@@ -1364,85 +2215,76 @@
     </aside>
 
     <!-- CENTER STAGE: FULL PAN/ZOOM CANVAS + STRESS TEST + CODE -->
-    <main class="st-center" aria-label="Kanvas dan Pengujian">
+    <main class="st-center" data-i18n-aria="st.center.aria" aria-label="Canvas and Testing">
       <div class="st-center-panels">
         <!-- View 1: Live Pan/Zoom Canvas -->
         <div role="tabpanel" id="view-panel-canvas" aria-labelledby="view-tab-canvas">
           <div class="canvas-stage">
-            <!-- Top Floating Layer & Zoom Pill -->
-            <div class="floating-pill floating-pill--top" role="toolbar" focusgroup="toolbar wrap" aria-label="Layer dan Zoom" id="canvas-layer-toolbar">
-              <button type="button" class="st-icon-btn" id="btn-layer-cut" aria-pressed="true" aria-label="Tampilkan garis potong biru" title="Garis Potong (Biru)">
-                <span class="layer-dot" style="background:var(--st-cut);" aria-hidden="true"></span>
-                <span>Cut</span>
-              </button>
-              <button type="button" class="st-icon-btn" id="btn-layer-fold" aria-pressed="true" aria-label="Tampilkan garis lipat merah" title="Garis Lipat (Merah)">
-                <span class="layer-dot" style="background:var(--st-fold);" aria-hidden="true"></span>
-                <span>Fold</span>
-              </button>
-              <button type="button" class="st-icon-btn" id="btn-layer-bleed" aria-pressed="true" aria-label="Tampilkan garis bleed" title="Garis Bleed">
-                <span class="layer-dot" style="background:var(--st-bleed);" aria-hidden="true"></span>
-                <span>Bleed</span>
-              </button>
-              <button type="button" class="st-icon-btn" id="btn-layer-labels" aria-pressed="true" aria-label="Tampilkan label panel" title="Label Panel">
-                <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                  <path d="M4 15L8.5 5h3L16 15M6 12h8"></path>
+            <!-- Top-Left Compact Gear (Layers/Zoom) + Desktop Measure Tool -->
+            <div class="st-canvas-tools" role="toolbar" data-i18n-aria="st.canvasTools.aria" aria-label="Layers, Zoom, and Ruler" id="canvas-layer-toolbar">
+              <button type="button" class="st-icon-btn st-icon-btn--outlined st-gear-btn" id="btn-gear-trigger" popovertarget="canvas-gear-popover" data-i18n-aria="st.gear.aria" data-i18n-title="st.gear.title" aria-label="Layer and Zoom Settings" title="Layers, Overlay &amp; Zoom">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3.4"></circle>
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
                 </svg>
               </button>
-              <button type="button" class="st-icon-btn" id="btn-layer-dims" aria-pressed="true" aria-label="Tampilkan panah ukuran" title="Panah Ukuran (mm)">
-                <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                  <path d="M3 10h14M5.5 7.5L3 10l2.5 2.5M14.5 7.5L17 10l-2.5 2.5"></path>
+              <button type="button" class="st-icon-btn st-icon-btn--outlined st-desktop-only" id="btn-measure-tool" aria-pressed="false" data-i18n-aria="st.measure.aria" data-i18n-title="st.measure.title" aria-label="Point-to-Point Distance Tool (M)" title="Measure Distance (M) — Shift: lock H/V, Alt: free, Esc: reset">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                  <path d="M4 17L17 4l3 3L7 20z"></path>
+                  <path d="M9 12l2 2M12 9l2 2M15 6l1.5 1.5M6.5 14.5L8 16"></path>
                 </svg>
-              </button>
-
-              <span class="st-sep" role="separator" aria-orientation="vertical"></span>
-
-              <button type="button" class="st-icon-btn" id="btn-ref-svg" aria-label="Muat Overlay SVG Referensi" title="Overlay SVG Referensi Illustrator">
-                <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                  <rect x="3" y="3" width="9" height="9"></rect>
-                  <rect x="8" y="8" width="9" height="9" stroke-dasharray="2 1.5"></rect>
-                </svg>
-              </button>
-              <input type="file" id="inp-ref-svg" accept=".svg,image/svg+xml" hidden>
-              <button type="button" class="st-icon-btn" id="btn-clear-ref" aria-label="Hapus Overlay SVG" title="Hapus Overlay SVG" hidden>
-                <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                  <path d="M5 5l10 10M15 5L5 15"></path>
-                </svg>
-              </button>
-
-              <span class="st-sep" role="separator" aria-orientation="vertical"></span>
-
-              <button type="button" class="st-icon-btn" id="btn-zoom-out" aria-label="Perkecil kanvas" title="Perkecil (Zoom Out)">
-                <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                  <path d="M5 10h10"></path>
-                </svg>
-              </button>
-              <button type="button" class="st-icon-btn" id="btn-zoom-reset" aria-label="Reset zoom ke 100%" title="Reset Zoom 100%">100%</button>
-              <button type="button" class="st-icon-btn" id="btn-zoom-in" aria-label="Perbesar kanvas" title="Perbesar (Zoom In)">
-                <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                  <path d="M10 5v10M5 10h10"></path>
-                </svg>
-              </button>
-              <button type="button" class="st-icon-btn" id="btn-zoom-fit" aria-label="Paskan gambar di layar" title="Paskan Layar (Fit)">
-                <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                  <path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"></path>
-                </svg>
+                <span data-i18n="st.measure.btn">Measure</span>
               </button>
             </div>
+            <input type="file" id="inp-ref-svg" accept=".svg,image/svg+xml" hidden>
 
-            <!-- Floating Reopen Right Inspector Button -->
-            <button type="button" class="st-icon-btn st-icon-btn--outlined floating-reopen-right" id="btn-expand-right" aria-label="Buka Inspector Kanan" title="Buka Inspector Kanan" hidden>
-              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                <path d="M12 5l-5 5 5 5M16 5l-5 5 5 5"></path>
-              </svg>
-            </button>
+            <!-- Stacked Top Canvas Overlays (no collisions) -->
+            <div class="st-top-overlays">
+              <!-- Reference SVG Overlay Calibration Bar -->
+              <div class="ref-calib-bar" id="ref-calib-bar" data-i18n-aria="st.ref.aria" aria-label="Reference SVG Overlay Calibration" hidden>
+                <label for="sel-ref-scale"><span data-i18n="st.ref.scale">Scale</span>
+                  <select id="sel-ref-scale" class="ref-calib-inp" style="width:auto;text-align:left;">
+                    <option value="mm">1:1 mm</option>
+                    <option value="pt">pt → mm</option>
+                    <option value="custom" data-i18n="st.ref.scaleCustom">Custom</option>
+                  </select>
+                </label>
+                <input type="number" id="inp-ref-scale" class="ref-calib-inp" step="0.01" min="0.01" max="100" value="1" data-i18n-title="st.ref.scaleCustomTitle" title="Custom scale factor" hidden>
+                <label for="inp-ref-ox">ΔX <input type="number" id="inp-ref-ox" class="ref-calib-inp" step="0.5" value="0"></label>
+                <label for="inp-ref-oy">ΔY <input type="number" id="inp-ref-oy" class="ref-calib-inp" step="0.5" value="0"></label>
+                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-ref-rot" style="min-block-size:22px;padding:0 5px;" data-i18n-title="st.ref.rotTitle" title="Rotate 90°">90°</button>
+                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-ref-flip" style="min-block-size:22px;padding:0 5px;" aria-pressed="false" data-i18n="st.ref.flip" data-i18n-title="st.ref.flipTitle" title="Flip Horizontal">Flip</button>
+                <label for="inp-ref-opacity"><span data-i18n="st.ref.opacity">Opacity</span> <input type="range" id="inp-ref-opacity" class="ref-calib-range" min="0.1" max="1" step="0.05" value="0.4"></label>
+                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-ref-reset" style="min-block-size:22px;padding:0 5px;" data-i18n="st.ref.reset" data-i18n-title="st.ref.resetTitle" title="Reset Calibration">Reset</button>
+              </div>
+
+              <!-- Draft Recovery Banner -->
+              <div class="st-draft-banner" id="draft-recovery-banner" role="status" hidden>
+                <span id="draft-recovery-text" data-i18n="st.draft.default">Unsaved local draft found.</span>
+                <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-restore-draft" style="min-block-size:24px;padding:0 8px;" data-i18n="st.draft.restore">Restore</button>
+                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-discard-draft" style="min-block-size:24px;padding:0 8px;" data-i18n="st.draft.discard">Discard</button>
+              </div>
+            </div>
+
+            <!-- Live Measure Readout Badge (Desktop) -->
+            <div class="measure-readout" id="measure-readout" hidden></div>
+
+            <!-- Hidden legacy expand button kept disabled for DOM safety -->
+            <button type="button" id="btn-expand-right" hidden aria-hidden="true"></button>
 
             <!-- Interactive Pan & Wheel-Zoom Viewport -->
-            <div class="st-viewport" id="studio-viewport" aria-label="Area gambar dieline (geser dengan drag, zoom dengan scroll)">
-              <svg id="studio-svg" xmlns="http://www.w3.org/2000/svg" aria-label="Preview dieline kemasan"></svg>
+            <div class="st-viewport" id="studio-viewport" data-i18n-aria="st.viewport.aria" aria-label="Dieline drawing area (drag to pan, scroll to zoom)">
+              <svg id="studio-svg" xmlns="http://www.w3.org/2000/svg" data-i18n-aria="st.svg.aria" aria-label="Packaging dieline preview"></svg>
             </div>
 
             <!-- Bottom Floating Dimensions Pill -->
-            <div class="floating-pill floating-pill--bottom" id="live-sliders-bar" aria-label="Penguji Ukuran Referensi"></div>
+            <div class="floating-pill floating-pill--bottom" id="live-sliders-bar" data-i18n-aria="st.dimBar.aria" aria-label="Reference Size Tester"></div>
+
+            <!-- Mobile Contextual Edit Selected Pill -->
+            <button type="button" class="floating-pill st-mobile-edit-pill st-mobile-only" id="btn-mobile-edit-sel" hidden>
+              <span id="mobile-edit-sel-label" data-i18n="st.mobileEdit.default">Edit Edge</span>
+              <span aria-hidden="true">&#9652;</span>
+            </button>
 
             <!-- Live Guardrail Warning/Error Banner -->
             <div class="guardrail-banner" id="live-guardrail-banner" role="status" aria-live="polite" hidden></div>
@@ -1453,10 +2295,10 @@
         <div role="tabpanel" id="view-panel-stress" aria-labelledby="view-tab-stress" hidden="until-found">
           <div class="stress-wrap">
             <div class="stress-toolbar">
-              <span class="c-sec-title">Uji Ukuran &amp; Guardrail (Ubah L &times; W &times; H per Kartu)</span>
+              <span class="c-sec-title" data-i18n="st.stress.head">Test Sizes &amp; Guardrails (Edit L × W × H per Card)</span>
               <div style="display:flex;gap:6px;">
-                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-add-stress-case">+ Tambah Ukuran Uji</button>
-                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-reset-stress-cases">Reset 6 Standar</button>
+                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-add-stress-case" data-i18n="st.stress.addBtn">+ Add Test Size</button>
+                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-reset-stress-cases" data-i18n="st.stress.resetBtn">Reset 6 Defaults</button>
               </div>
             </div>
             <div class="stress-grid" id="stress-grid-container"></div>
@@ -1467,12 +2309,12 @@
         <div role="tabpanel" id="view-panel-code" aria-labelledby="view-tab-code" hidden="until-found">
           <div class="code-pane">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-              <p class="c-hint">
-                File <code>.js</code> siap dimasukkan ke <code>src/generators/</code>, dilengkapi <code>STUDIO_BLUEPRINT</code> agar dapat dibuka ulang di Studio.
+              <p class="c-hint" data-i18n="st.code.hint">
+                Ready-to-use .js file for src/generators/, including STUDIO_BLUEPRINT so it can be re-opened in Studio.
               </p>
               <div style="display:flex;gap:6px;">
-                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-copy-code">Salin Kode</button>
-                <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-download-code-tab">Download .js</button>
+                <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-copy-code" data-i18n="st.code.copy">Copy Code</button>
+                <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-download-code-tab" data-i18n="st.code.download">Download .js</button>
               </div>
             </div>
             <pre class="code-pre"><code id="code-preview-el"></code></pre>
@@ -1481,26 +2323,26 @@
       </div>
 
       <!-- Global Non-Blocking Status Toast (visible across Kanvas, 6 Uji, and Kode views) -->
-      <div role="status" aria-live="polite" class="st-toast" id="studio-toast">
-        Klik sisi atau garis lipat pada gambar, geser kanvas dengan drag &amp; zoom dengan scroll.
+      <div role="status" aria-live="polite" class="st-toast" id="studio-toast" data-i18n="st.toast.welcome">
+        Click any edge or fold line on the drawing, drag to pan &amp; scroll to zoom.
       </div>
     </main>
 
     <!-- RIGHT INSPECTOR (300px) -->
-    <aside class="st-inspector" id="st-right-inspector" aria-label="Editor Rumus dan Arah Garis">
+    <aside class="st-inspector" id="st-right-inspector" data-i18n-aria="st.insp.aria" aria-label="Formula and Line Direction Editor">
       <div class="st-insp-head">
         <div class="st-insp-title-wrap">
           <span class="st-insp-kicker" aria-hidden="true"></span>
-          <h2 class="st-insp-title" id="inspector-title">Inspector</h2>
+          <h2 class="st-insp-title" id="inspector-title" data-i18n="st.insp.title">Inspector</h2>
         </div>
         <div style="display:flex;align-items:center;gap:2px;">
-          <button type="button" class="st-icon-btn" id="btn-insp-copy" aria-label="Salin pengaturan sisi ke sisi lain" title="Salin Sisi Ini ke Sisi Lain..." hidden>
+          <button type="button" class="st-icon-btn" id="btn-insp-copy" data-i18n-aria="st.insp.copyAria" data-i18n-title="st.insp.copyTitle" aria-label="Copy edge settings to other edges" title="Copy This Edge to Others..." hidden>
             <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               <rect x="6.5" y="6.5" width="10" height="10"></rect>
               <path d="M13.5 6.5V3.5h-10v10h3"></path>
             </svg>
           </button>
-          <button type="button" class="st-icon-btn" id="btn-collapse-right" aria-label="Sembunyikan Inspector Kanan" title="Tutup Inspector Kanan">
+          <button type="button" class="st-icon-btn" id="btn-collapse-right" data-i18n-aria="st.insp.collapseAria" data-i18n-title="st.insp.collapseTitle" aria-label="Hide right inspector" title="Close Right Inspector">
             <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
               <path d="M8 5l5 5-5 5M4 5l5 5-5 5"></path>
             </svg>
@@ -1509,14 +2351,14 @@
       </div>
 
       <!-- Edge Sub-Tabs (Potong vs Lipat) -->
-      <div class="st-insp-subtabs" role="tablist" aria-label="Kategori Garis Sisi" id="insp-edge-tablist" hidden>
+      <div class="st-insp-subtabs" role="tablist" data-i18n-aria="st.insp.subtabsAria" aria-label="Edge Line Category" id="insp-edge-tablist" hidden>
         <button type="button" role="tab" id="subtab-cut" aria-selected="true" tabindex="0" data-sub="cut">
           <span class="layer-dot" style="background:var(--st-cut);" aria-hidden="true"></span>
-          <span>Garis Potong</span>
+          <span data-i18n="st.insp.subtabCut">Cut Line</span>
         </button>
         <button type="button" role="tab" id="subtab-fold" aria-selected="false" tabindex="-1" data-sub="fold">
           <span class="layer-dot" style="background:var(--st-fold);" aria-hidden="true"></span>
-          <span>Garis Lipat</span>
+          <span data-i18n="st.insp.subtabFold">Fold Line</span>
         </button>
       </div>
 
@@ -1524,30 +2366,105 @@
     </aside>
   </div>
 
+  <!-- POPOVER 0: MOBILE OVERFLOW ACTIONS -->
+  <div id="st-mobile-actions-popover" popover="auto" class="st-mobile-actions-popover anchored-pop" data-i18n-aria="st.act.mobileMenuAria" aria-label="Studio Actions Menu">
+    <span class="c-sec-title" data-i18n="st.act.mobileMenuHead">Studio Actions</span>
+    <div class="st-mob-act-row">
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-mob-undo" data-i18n="st.act.mobUndo">Undo</button>
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-mob-redo" data-i18n="st.act.mobRedo">Redo</button>
+    </div>
+    <div class="st-mob-act-col">
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" id="btn-mob-open" data-i18n="st.act.mobOpen">Open File (.js / JSON)</button>
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" id="btn-mob-download" data-i18n="st.act.mobDownload">Download .js File</button>
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" id="btn-mob-3d-studio" hidden data-i18n="st.act.mobOpen3d">Open in 3D Studio</button>
+      <a href="/tools/importer.html" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;">SVG Importer</a>
+      <a href="/#/studio/catalog" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;">Packaging Manager</a>
+    </div>
+    <div class="st-mob-act-row" style="align-items:center;">
+      <div class="k-seg" role="group" aria-label="Language Switch" style="height:36px;">
+        <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true" style="flex:1;">EN</button>
+        <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false" style="flex:1;">ID</button>
+      </div>
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="btn-mob-theme" data-i18n="st.act.themeShort">Theme</button>
+    </div>
+  </div>
+
+  <!-- POPOVER 0B: CANVAS GEAR (LAYERS, OVERLAY & ZOOM) -->
+  <div id="canvas-gear-popover" popover="auto" class="gear-popover anchored-pop" data-i18n-aria="st.gear.aria" aria-label="Layer and Zoom Settings">
+    <div class="gear-grid">
+      <div class="gear-col">
+        <button type="button" class="st-icon-btn gear-toggle-btn" id="btn-layer-cut" aria-pressed="true">
+          <span class="layer-dot" style="background:var(--st-cut);" aria-hidden="true"></span>
+          <span data-i18n="st.gear.cut">cut</span>
+        </button>
+        <button type="button" class="st-icon-btn gear-toggle-btn" id="btn-layer-fold" aria-pressed="true">
+          <span class="layer-dot" style="background:var(--st-fold);" aria-hidden="true"></span>
+          <span data-i18n="st.gear.fold">fold</span>
+        </button>
+        <button type="button" class="st-icon-btn gear-toggle-btn" id="btn-layer-bleed" aria-pressed="true">
+          <span class="layer-dot" style="background:var(--st-bleed);" aria-hidden="true"></span>
+          <span data-i18n="st.gear.bleed">bleed</span>
+        </button>
+      </div>
+      <div class="gear-col gear-col--right">
+        <button type="button" class="st-icon-btn gear-toggle-btn" id="btn-layer-labels" aria-pressed="true">
+          <span class="layer-dot" style="background:var(--accent);" aria-hidden="true"></span>
+          <span data-i18n="st.gear.label">label</span>
+        </button>
+        <button type="button" class="st-icon-btn gear-toggle-btn" id="btn-layer-dims" aria-pressed="true">
+          <span class="layer-dot" style="background:var(--accent);" aria-hidden="true"></span>
+          <span data-i18n="st.gear.dimension">dimension</span>
+        </button>
+        <div class="gear-overlay-row">
+          <button type="button" class="st-icon-btn gear-overlay-btn" id="btn-ref-svg" data-i18n-aria="st.gear.overlayAria" data-i18n-title="st.gear.overlayTitle" aria-label="Load Reference SVG Overlay" title="Reference SVG Overlay">
+            <span class="gear-plus" aria-hidden="true">+</span>
+            <span data-i18n="st.gear.overlay">overlay</span>
+          </button>
+          <button type="button" class="st-icon-btn gear-clear-btn" id="btn-clear-ref" data-i18n-aria="st.gear.clearOverlayAria" data-i18n-title="st.gear.clearOverlayTitle" aria-label="Remove SVG Overlay" title="Remove SVG Overlay" hidden>×</button>
+        </div>
+      </div>
+    </div>
+    <div class="gear-zoom-row">
+      <span class="gear-zoom-lbl" data-i18n="st.gear.zoom">zoom</span>
+      <div class="gear-zoom-ctrls">
+        <button type="button" class="st-icon-btn" id="btn-zoom-out" data-i18n-aria="st.gear.zoomOutAria" data-i18n-title="st.gear.zoomOutTitle" aria-label="Zoom out canvas" title="Zoom Out">
+          <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 10h10"></path></svg>
+        </button>
+        <button type="button" class="st-icon-btn gear-zoom-val" id="btn-zoom-reset" data-i18n-aria="st.gear.zoomResetAria" data-i18n-title="st.gear.zoomResetTitle" aria-label="Reset zoom to 100%" title="Reset Zoom 100%">100%</button>
+        <button type="button" class="st-icon-btn" id="btn-zoom-in" data-i18n-aria="st.gear.zoomInAria" data-i18n-title="st.gear.zoomInTitle" aria-label="Zoom in canvas" title="Zoom In">
+          <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 5v10M5 10h10"></path></svg>
+        </button>
+        <button type="button" class="st-icon-btn" id="btn-zoom-fit" data-i18n-aria="st.gear.zoomFitAria" data-i18n-title="st.gear.zoomFitTitle" aria-label="Fit drawing to screen" title="Fit to Screen">
+          <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"></path></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- POPOVER 1: STARTER TEMPLATES -->
-  <div id="tpl-popover" popover="auto" class="tpl-popover anchored-pop" aria-label="Pilih Template Awal">
-    <span class="c-sec-title">Mulai Cepat (Template)</span>
-    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="rte_carton">Folding Carton RTE</button>
-    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="custom_lines_demo">Contoh Garis Custom</button>
-    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="mailer_tray">Pola Salib / Tray</button>
-    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="tapered_strip">Box Mengerucut (Trapesium)</button>
-    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="pyramid_tray">Box Limas (Segi-4)</button>
-    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="blank_strip">Kosong (4 Panel)</button>
+  <div id="tpl-popover" popover="auto" class="tpl-popover anchored-pop" data-i18n-aria="st.tpl.aria" aria-label="Choose Starter Template">
+    <span class="c-sec-title" data-i18n="st.tpl.head">Quick Start (Templates)</span>
+    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="rte_carton" data-i18n="st.tpl.rte">Folding Carton RTE</button>
+    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="custom_lines_demo" data-i18n="st.tpl.customDemo">Custom Lines Demo</button>
+    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="mailer_tray" data-i18n="st.tpl.tray">Cross Pattern / Tray</button>
+    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="tapered_strip" data-i18n="st.tpl.tapered">Tapered Box (Trapezoid)</button>
+    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="pyramid_tray" data-i18n="st.tpl.pyramid">Pyramid Box (4-Sided)</button>
+    <button type="button" class="st-icon-btn st-icon-btn--outlined" style="justify-content:flex-start;" data-tpl="blank_strip" data-i18n="st.tpl.blank">Blank (4 Panels)</button>
   </div>
 
   <!-- POPOVER 1B: ADD PANEL / CHILD PANEL -->
-  <div id="add-panel-popover" popover="auto" class="add-panel-popover anchored-pop" aria-label="Tambah Panel Baru">
+  <div id="add-panel-popover" popover="auto" class="add-panel-popover anchored-pop" data-i18n-aria="st.addPop.aria" aria-label="Add New Panel">
     <div class="c-sec-head">
-      <span class="c-sec-title" id="add-panel-pop-title">Tambah Panel</span>
+      <span class="c-sec-title" id="add-panel-pop-title" data-i18n="st.addPop.title">Add Panel</span>
     </div>
     <div id="add-panel-pop-body" style="display:flex;flex-direction:column;gap:6px;"></div>
   </div>
 
   <!-- POPOVER 2: SHARED SMART FX ASSISTANT -->
-  <div id="fx-popover" popover="auto" class="fx-popover anchored-pop" aria-label="Asisten Rumus dan Batas Ukuran">
+  <div id="fx-popover" popover="auto" class="fx-popover anchored-pop" data-i18n-aria="st.fx.aria" aria-label="Formula Assistant and Size Limits">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-      <span class="c-sec-title" id="fx-pop-title">Asisten Rumus</span>
-      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="fx-pop-toggle-tiers" style="height:22px;min-block-size:22px;font-size:10px;">Mode Tabel</button>
+      <span class="c-sec-title" id="fx-pop-title" data-i18n="st.fx.title">Formula Assistant</span>
+      <button type="button" class="st-icon-btn st-icon-btn--outlined" id="fx-pop-toggle-tiers" style="height:22px;min-block-size:22px;font-size:10px;" data-i18n="st.fx.toTable">Table Mode</button>
     </div>
 
     <div id="fx-pop-formula-view" style="display:flex;flex-direction:column;gap:6px;">
@@ -1555,12 +2472,12 @@
       <div class="pop-chips" id="fx-pop-funcs"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
         <div>
-          <label for="fx-pop-min" class="c-sec-title">Batas Min</label>
-          <input type="text" id="fx-pop-min" class="c-input" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="mis. 8">
+          <label for="fx-pop-min" class="c-sec-title" data-i18n="st.fx.minLbl">Min Limit</label>
+          <input type="text" id="fx-pop-min" class="c-input" autocorrect="off" autocapitalize="none" spellcheck="false" data-i18n-placeholder="st.fx.minPh" placeholder="e.g. 8">
         </div>
         <div>
-          <label for="fx-pop-max" class="c-sec-title">Batas Maks</label>
-          <input type="text" id="fx-pop-max" class="c-input" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="mis. 0.5*L">
+          <label for="fx-pop-max" class="c-sec-title" data-i18n="st.fx.maxLbl">Max Limit</label>
+          <input type="text" id="fx-pop-max" class="c-input" autocorrect="off" autocapitalize="none" spellcheck="false" data-i18n-placeholder="st.fx.maxPh" placeholder="e.g. 0.5*L">
         </div>
       </div>
     </div>
@@ -1571,26 +2488,26 @@
   <!-- MODAL DIALOG 1: IMPORT .JS / .JSON BLUEPRINT -->
   <dialog id="import-dialog" class="st-dialog" aria-labelledby="import-dialog-title">
     <div class="dialog-head">
-      <h1 id="import-dialog-title">Buka File Generator (.js / .json)</h1>
+      <h1 id="import-dialog-title" data-i18n="st.imp.title">Open Generator File (.js / .json)</h1>
     </div>
     <form method="dialog" id="import-dialog-form">
       <div class="dialog-body">
-        <p class="c-hint">
-          Pilih file <code>.js</code> hasil unduhan Generator Studio atau tempelkan teks kode/JSON Blueprint di bawah ini.
+        <p class="c-hint" data-i18n="st.imp.hint">
+          Choose a .js file downloaded from Generator Studio or paste the Blueprint code/JSON below.
         </p>
         <div>
-          <label for="inp-import-file" class="c-sec-title">Pilih File dari Komputer</label>
+          <label for="inp-import-file" class="c-sec-title" data-i18n="st.imp.fileLbl">Choose File from Computer</label>
           <input type="file" id="inp-import-file" name="import_file" accept=".js,.mjs,.json,text/javascript,application/json" class="c-input">
         </div>
         <div>
-          <label for="txt-import-code" class="c-sec-title">Atau Tempel Isi File (.js / .json)</label>
+          <label for="txt-import-code" class="c-sec-title" data-i18n="st.imp.pasteLbl">Or Paste File Content (.js / .json)</label>
           <textarea id="txt-import-code" name="import_code" rows="7" class="c-textarea" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="export const STUDIO_BLUEPRINT = { ... };"></textarea>
         </div>
         <div id="import-error-msg" class="st-err" role="alert"></div>
       </div>
       <div class="dialog-foot">
-        <button type="submit" value="cancel" class="st-icon-btn st-icon-btn--outlined" autofocus>Batal</button>
-        <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-confirm-import">Muat ke Studio</button>
+        <button type="submit" value="cancel" class="st-icon-btn st-icon-btn--outlined" data-i18n="st.imp.cancel" autofocus>Cancel</button>
+        <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-confirm-import" data-i18n="st.imp.confirm">Load into Studio</button>
       </div>
     </form>
   </dialog>
@@ -1598,19 +2515,23 @@
   <!-- MODAL DIALOG 2: COPY FLAP TO OTHER PANEL EDGES -->
   <dialog id="copy-edge-dialog" class="st-dialog" aria-labelledby="copy-edge-dialog-title">
     <div class="dialog-head">
-      <h1 id="copy-edge-dialog-title">Salin Pengaturan Sisi / Flap</h1>
+      <h1 id="copy-edge-dialog-title" data-i18n="st.copy.title">Copy Edge / Flap Settings</h1>
     </div>
     <form method="dialog">
       <div class="dialog-body">
-        <p class="c-hint" id="copy-edge-source-desc">Pilih sisi panel tujuan:</p>
+        <p class="c-hint" id="copy-edge-source-desc" data-i18n="st.copy.descDefault">Choose target panel edges:</p>
         <fieldset style="border:1px solid var(--line);padding:8px;display:flex;flex-direction:column;gap:5px;">
-          <legend class="c-sec-title">Daftar Sisi Tujuan</legend>
+          <legend class="c-sec-title" data-i18n="st.copy.legend">Target Edge List</legend>
           <div id="copy-edge-targets" style="display:flex;flex-direction:column;gap:5px;"></div>
         </fieldset>
+        <label class="c-check-row" for="chk-copy-mirror-s">
+          <input type="checkbox" class="st-check" id="chk-copy-mirror-s">
+          <span data-i18n="st.copy.mirror">Mirror S axis (edgeLen - s) for asymmetric / left ↔ right flaps</span>
+        </label>
       </div>
       <div class="dialog-foot">
-        <button type="submit" value="cancel" class="st-icon-btn st-icon-btn--outlined" autofocus>Batal</button>
-        <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-confirm-copy-edge">Terapkan</button>
+        <button type="submit" value="cancel" class="st-icon-btn st-icon-btn--outlined" data-i18n="st.copy.cancel" autofocus>Cancel</button>
+        <button type="button" class="st-icon-btn st-icon-btn--accent" id="btn-confirm-copy-edge" data-i18n="st.copy.confirm">Apply</button>
       </div>
     </form>
   </dialog>
