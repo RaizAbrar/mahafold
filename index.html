@@ -186,22 +186,26 @@
               <span class="catalog-count k-micro k-muted" id="catalog-count">0 SPECIMENS</span>
             </div>
 
-            <div class="catalog-cat-chips" id="catalog-cat-chips" role="group" aria-label="Filter Category">
-              <button type="button" class="k-btn k-btn--ghost cat-chip is-active" data-cat="ALL" data-i18n="catalog.cat.ALL">All</button>
-              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CARTON" data-i18n="catalog.cat.CARTON">Carton</button>
-              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="TRAY" data-i18n="catalog.cat.TRAY">Tray</button>
-              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="GABLE" data-i18n="catalog.cat.GABLE">Gable</button>
-              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CARRIER" data-i18n="catalog.cat.CARRIER">Bag &amp; Wrap</button>
-              <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CUSTOM" data-i18n="catalog.cat.CUSTOM">Custom</button>
-              <select id="sel-catalog-sort" class="field-input sort-select" style="margin-left:auto;" aria-label="Sort Dieline Catalog">
-                <option value="default" data-i18n="sort.default">Default Order</option>
-                <option value="updated" data-i18n="sort.updated">Recently Updated</option>
-                <option value="az" data-i18n="sort.az">Name (A → Z)</option>
-                <option value="za" data-i18n="sort.za">Name (Z → A)</option>
-                <option value="category" data-i18n="sort.category">Category</option>
-              </select>
-              <button type="button" class="k-btn" id="btn-catalog-import-pkg" data-i18n="pkg.importBtn">Import .mahafold.json</button>
-              <input type="file" id="inp-catalog-import-pkg" accept=".json,.mahafold.json,application/json" multiple hidden>
+            <div class="catalog-action-row">
+              <div class="catalog-cat-chips" id="catalog-cat-chips" role="group" aria-label="Filter Category">
+                <button type="button" class="k-btn k-btn--ghost cat-chip is-active" data-cat="ALL" data-i18n="catalog.cat.ALL">All</button>
+                <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CARTON" data-i18n="catalog.cat.CARTON">Carton</button>
+                <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="TRAY" data-i18n="catalog.cat.TRAY">Tray</button>
+                <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="GABLE" data-i18n="catalog.cat.GABLE">Gable</button>
+                <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CARRIER" data-i18n="catalog.cat.CARRIER">Bag &amp; Wrap</button>
+                <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CUSTOM" data-i18n="catalog.cat.CUSTOM">Custom</button>
+              </div>
+              <div class="catalog-tools-group">
+                <select id="sel-catalog-sort" class="field-input sort-select" aria-label="Sort Dieline Catalog">
+                  <option value="default" data-i18n="sort.default">Default Order</option>
+                  <option value="updated" data-i18n="sort.updated">Recently Updated</option>
+                  <option value="az" data-i18n="sort.az">Name (A → Z)</option>
+                  <option value="za" data-i18n="sort.za">Name (Z → A)</option>
+                  <option value="category" data-i18n="sort.category">Category</option>
+                </select>
+                <button type="button" class="k-btn" id="btn-catalog-import-pkg" data-i18n="pkg.importBtn">Import .mahafold.json</button>
+                <input type="file" id="inp-catalog-import-pkg" accept=".json,.mahafold.json,application/json" multiple hidden>
+              </div>
             </div>
           </div>
 

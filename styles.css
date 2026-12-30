@@ -398,6 +398,33 @@ body.is-admin #hub-studio-lock-badge {
   border-left: 1px solid var(--line-soft);
 }
 
+.catalog-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.catalog-tools-group {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .catalog-tools-group {
+    width: 100%;
+    margin-left: 0;
+  }
+  .catalog-tools-group .k-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
 .catalog-cat-chips {
   display: none;
   flex-wrap: wrap;

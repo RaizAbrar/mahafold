@@ -2890,6 +2890,10 @@ export function initEventListeners() {
   };
 
   const applyActiveRoute = (route = parseRoute()) => {
+    // Close any open modal dialog (e.g. Export modal) when navigating between SPA views
+    document.querySelectorAll('dialog[open]').forEach(dlg => {
+      try { dlg.close(); } catch { /* ignore */ }
+    });
     Object.entries(views).forEach(([key, sec]) => {
       if (!sec) return;
       sec.hidden = key !== route.view;
