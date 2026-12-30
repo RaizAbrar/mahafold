@@ -38,6 +38,11 @@ import {
   extractBlueprintFromCode
 } from './codegen.js';
 import {
+  PACKAGE_FORMAT,
+  downloadTemplatePackage,
+  validateTemplatePackage
+} from '../template-package.js';
+import {
   getBox,
   getCustomBox,
   saveCustomBox,
@@ -6898,6 +6903,21 @@ function initStudio() {
   });
 
   // Actions
+  const handleExportPackage = () => {
+    const safeId = slugifyId(blueprint.id || blueprint.label || 'custom_carton');
+    blueprint.id = safeId;
+    try {
+      const pkg = downloadTemplatePackage(blueprint);
+      showToast(t('st.toast.downloadedPkg', { id: pkg.id }));
+    } catch (err) {
+      showToast(err?.message || 'Failed to export template package.');
+    }
+  };
+  document.getElementById('btn-download-pkg')?.addEventListener('click', handleExportPackage);
+  document.getElementById('btn-mob-download-pkg')?.addEventListener('click', () => {
+    document.getElementById('mobile-actions-popover')?.hidePopover?.();
+    handleExportPackage();
+  });
   document.getElementById('btn-download-js')?.addEventListener('click', downloadJsDescriptor);
   document.getElementById('btn-download-code-tab')?.addEventListener('click', downloadJsDescriptor);
   document.getElementById('btn-open-3d-studio')?.addEventListener('click', () => {
@@ -6940,14 +6960,43 @@ function initStudio() {
     if (importErr) importErr.textContent = '';
   });
   document.getElementById('btn-confirm-import')?.addEventListener('click', () => {
-    const res = extractBlueprintFromCode(importTxt?.value || '');
-    if (!res.ok) {
-      if (importErr) importErr.textContent = res.error;
-      return;
+    const rawText = importTxt?.value || '';
+    let nextBlueprint = null;
+    try {
+      const trimmed = rawText.trim();
+      if (trimmed.startsWith('{')) {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && parsed.format === PACKAGE_FORMAT) {
+          const pkgRes = validateTemplatePackage(parsed);
+          if (!pkgRes.ok) {
+            if (importErr) importErr.textContent = pkgRes.error;
+            return;
+          }
+          nextBlueprint = cloneDeep(pkgRes.pkg.blueprint);
+          nextBlueprint.id = pkgRes.pkg.id;
+          nextBlueprint.label = pkgRes.pkg.label;
+          if (pkgRes.pkg.labelId) nextBlueprint.labelId = pkgRes.pkg.labelId;
+          if (pkgRes.pkg.code) nextBlueprint.code = pkgRes.pkg.code;
+          if (pkgRes.pkg.category) nextBlueprint.category = pkgRes.pkg.category;
+          if (pkgRes.pkg.icon) nextBlueprint.icon = pkgRes.pkg.icon;
+        }
+      }
+    } catch {
+      // Fall through to extractBlueprintFromCode for JS or invalid JSON reporting
     }
+
+    if (!nextBlueprint) {
+      const res = extractBlueprintFromCode(rawText);
+      if (!res.ok) {
+        if (importErr) importErr.textContent = res.error;
+        return;
+      }
+      nextBlueprint = res.blueprint;
+    }
+
     pushHistory();
     editBoxId = null;
-    blueprint = res.blueprint;
+    blueprint = nextBlueprint;
     syncLiveDefaultsFromBlueprint();
     ensureValidSelection();
     renderAllPanels();
