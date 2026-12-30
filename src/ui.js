@@ -2425,23 +2425,138 @@ export function initEventListeners() {
   });
 
   const pkgFileInput = document.getElementById('inp-catalog-import-pkg');
-  const handlePackageFileImport = async (file) => {
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const res = importTemplatePackage(text);
-      if (!res.ok) {
-        showStatus(res.error || 'Failed to import template package.');
-        return;
+  const pkgDropOverlay = document.getElementById('pkg-drop-overlay');
+  const pkgBanner = document.getElementById('pkg-import-banner');
+  const pkgBannerText = document.getElementById('pkg-import-banner-text');
+  const pkgOpenBtn = document.getElementById('btn-pkg-open-imported');
+  let lastImportedPkgId = '';
+
+  const showImportBanner = (message, { openId = '', warn = false } = {}) => {
+    if (!pkgBanner || !pkgBannerText) {
+      showStatus(message);
+      return;
+    }
+    pkgBannerText.textContent = message;
+    pkgBanner.classList.toggle('is-warn', Boolean(warn));
+    pkgBanner.classList.remove('is-hidden');
+    lastImportedPkgId = openId || '';
+    pkgOpenBtn?.classList.toggle('is-hidden', !openId);
+    showStatus(message);
+  };
+
+  pkgOpenBtn?.addEventListener('click', () => {
+    if (lastImportedPkgId) {
+      navigate(`#/dieline/${encodeURIComponent(lastImportedPkgId)}`);
+    }
+  });
+  document.getElementById('btn-pkg-banner-close')?.addEventListener('click', () => {
+    pkgBanner?.classList.add('is-hidden');
+  });
+
+  const promptPackageConflict = ({ id, existingLabel, label }, showApplyAll = false) => {
+    const dlg = document.getElementById('pkg-import-conflict-dialog');
+    const descEl = document.getElementById('pkg-conflict-desc');
+    const applyWrap = document.getElementById('pkg-conflict-apply-wrap');
+    const applyChk = document.getElementById('chk-pkg-conflict-all');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      return Promise.resolve({ action: 'overwrite', applyAll: false });
+    }
+    if (descEl) {
+      descEl.textContent = t('pkg.conflictDesc', {
+        id,
+        existing: existingLabel || id,
+        label: label || id
+      });
+    }
+    if (applyWrap) applyWrap.classList.toggle('is-hidden', !showApplyAll);
+    if (applyChk) applyChk.checked = false;
+
+    return new Promise(resolve => {
+      const btnSkip = document.getElementById('btn-pkg-conflict-skip');
+      const btnRename = document.getElementById('btn-pkg-conflict-rename');
+      const btnOverwrite = document.getElementById('btn-pkg-conflict-overwrite');
+      let settled = false;
+
+      const finish = (action) => {
+        if (settled) return;
+        settled = true;
+        btnSkip?.removeEventListener('click', onSkip);
+        btnRename?.removeEventListener('click', onRename);
+        btnOverwrite?.removeEventListener('click', onOverwrite);
+        dlg.removeEventListener('cancel', onCancel);
+        if (dlg.open) dlg.close();
+        resolve({ action, applyAll: Boolean(applyChk?.checked) });
+      };
+
+      const onSkip = () => finish('skip');
+      const onRename = () => finish('rename');
+      const onOverwrite = () => finish('overwrite');
+      const onCancel = (e) => { e.preventDefault(); finish('skip'); };
+
+      btnSkip?.addEventListener('click', onSkip);
+      btnRename?.addEventListener('click', onRename);
+      btnOverwrite?.addEventListener('click', onOverwrite);
+      dlg.addEventListener('cancel', onCancel);
+      dlg.showModal();
+    });
+  };
+
+  const handlePackageFilesImport = async (fileList) => {
+    const files = Array.from(fileList || []).filter(f => f && /\.json$/i.test(f.name));
+    if (files.length === 0) {
+      showStatus(t('pkg.noJsonDropped'));
+      return;
+    }
+
+    const imported = [];
+    const skipped = [];
+    const failed = [];
+    let batchConflictPolicy = null;
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      try {
+        const text = await file.text();
+        let res = importTemplatePackage(text, { onConflict: batchConflictPolicy || 'ask' });
+        if (res.conflict) {
+          const decision = await promptPackageConflict(res, i < files.length - 1);
+          if (decision.applyAll) batchConflictPolicy = decision.action;
+          res = importTemplatePackage(text, { onConflict: decision.action });
+        }
+        if (res.ok) imported.push(res);
+        else if (res.skipped) skipped.push(res);
+        else failed.push({ file: file.name, error: res.error || 'Import failed.' });
+      } catch (err) {
+        failed.push({ file: file.name, error: err?.message || 'Read error.' });
       }
+    }
+
+    if (imported.length > 0) {
       renderCatalogGrid();
       if (typeof renderMgrList === 'function') {
-        selectedMgrBoxId = res.id;
+        selectedMgrBoxId = imported[imported.length - 1].id;
         renderMgrList();
       }
-      showStatus(t('pkg.imported', { label: res.label, id: res.id }));
-    } catch (err) {
-      showStatus(err?.message || 'Failed to read template file.');
+    }
+
+    if (files.length === 1 && imported.length === 1) {
+      const item = imported[0];
+      showImportBanner(t('pkg.imported', { label: item.label, id: item.id }), { openId: item.id });
+    } else if (files.length === 1 && failed.length === 1) {
+      showImportBanner(`${failed[0].file}: ${failed[0].error}`, { warn: true });
+    } else if (failed.length === 0 && skipped.length === 0) {
+      showImportBanner(t('pkg.batchDone', { count: imported.length }), {
+        openId: imported.length === 1 ? imported[0].id : ''
+      });
+    } else {
+      const msg = t('pkg.batchPartial', {
+        ok: imported.length,
+        total: files.length,
+        skipped: skipped.length,
+        failed: failed.length
+      });
+      const detail = failed.length > 0 ? ` — ${failed[0].file}: ${failed[0].error}` : '';
+      showImportBanner(msg + detail, { warn: failed.length > 0 });
     }
   };
 
@@ -2452,22 +2567,40 @@ export function initEventListeners() {
     if (pkgFileInput) { pkgFileInput.value = ''; pkgFileInput.click(); }
   });
   pkgFileInput?.addEventListener('change', async () => {
-    const f = pkgFileInput.files?.[0];
-    if (f) await handlePackageFileImport(f);
+    if (pkgFileInput.files?.length) await handlePackageFilesImport(pkgFileInput.files);
   });
 
-  const catalogViewEl = document.getElementById('view-catalog');
-  catalogViewEl?.addEventListener('dragover', e => {
-    if (e.dataTransfer?.types?.includes('Files')) {
+  const bindDropTarget = (el) => {
+    if (!el) return;
+    let dragDepth = 0;
+    const hideOverlay = () => {
+      dragDepth = 0;
+      pkgDropOverlay?.classList.add('is-hidden');
+    };
+    el.addEventListener('dragenter', e => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
       e.preventDefault();
-    }
-  });
-  catalogViewEl?.addEventListener('drop', async e => {
-    const f = e.dataTransfer?.files?.[0];
-    if (!f || !/\.json$/i.test(f.name)) return;
-    e.preventDefault();
-    await handlePackageFileImport(f);
-  });
+      dragDepth++;
+      pkgDropOverlay?.classList.remove('is-hidden');
+    });
+    el.addEventListener('dragover', e => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    el.addEventListener('dragleave', () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) pkgDropOverlay?.classList.add('is-hidden');
+    });
+    el.addEventListener('drop', async e => {
+      hideOverlay();
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      await handlePackageFilesImport(e.dataTransfer.files);
+    });
+  };
+  bindDropTarget(document.getElementById('view-catalog'));
+  bindDropTarget(document.getElementById('view-studio-catalog'));
 
   document.getElementById('btn-mgr-edit-geom')?.addEventListener('click', () => {
     const desc = getBox(selectedMgrBoxId);
@@ -2757,6 +2890,10 @@ export function initEventListeners() {
   };
 
   const applyActiveRoute = (route = parseRoute()) => {
+    // Close any open modal dialog (e.g. Export modal) when navigating between SPA views
+    document.querySelectorAll('dialog[open]').forEach(dlg => {
+      try { dlg.close(); } catch { /* ignore */ }
+    });
     Object.entries(views).forEach(([key, sec]) => {
       if (!sec) return;
       sec.hidden = key !== route.view;

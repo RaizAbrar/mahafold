@@ -10,7 +10,9 @@ import {
   BUILTIN_DESCRIPTORS,
   CATALOG_CATEGORIES,
   DEFAULT_FILING_META,
+  allBoxes,
   getBoxCategoryGroup,
+  getCustomBox,
   saveCustomBox
 } from './registry.js';
 import { saveFold3DConfig, getFold3DConfig } from './viewer3d/fold3d-store.js';
@@ -45,6 +47,18 @@ export function sanitizePackageId(raw) {
   const trimmed = raw.trim();
   if (!VALID_ID_RE.test(trimmed)) return null;
   return trimmed;
+}
+
+export function makeUniquePackageId(baseId, existingIds = new Set()) {
+  const taken = existingIds instanceof Set ? existingIds : new Set(existingIds);
+  const cleanBase = sanitizePackageId(baseId) || 'imported_template';
+  if (!taken.has(cleanBase)) return cleanBase;
+  for (let i = 2; i <= 999; i++) {
+    const suffix = `_${i}`;
+    const candidate = cleanBase.slice(0, 64 - suffix.length) + suffix;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${cleanBase.slice(0, 52)}_${Date.now().toString(36).slice(-8)}`;
 }
 
 export function isSafePackageIconSvg(svg) {
@@ -299,17 +313,74 @@ export function downloadTemplatePackage(source, options = {}) {
 
 /**
  * Validate and persist a .mahafold.json package into local browser storage.
+ * @param {string|object} input
+ * @param {{ onConflict?: 'overwrite'|'ask'|'skip'|'rename', renameId?: string|null }} [options]
  */
-export function importTemplatePackage(input, { allowOverwrite = true } = {}) {
+export function importTemplatePackage(input, { onConflict = 'overwrite', renameId = null } = {}) {
   const res = validateTemplatePackage(input);
   if (!res.ok) return res;
 
-  const pkg = res.pkg;
-  const collidesBuiltin = BUILTIN_DESCRIPTORS.some(b => b.id === pkg.id);
+  let pkg = res.pkg;
+  let targetId = pkg.id;
+
+  if (renameId) {
+    const cleanRename = sanitizePackageId(renameId);
+    if (!cleanRename) {
+      return { ok: false, error: 'Invalid target template ID.' };
+    }
+    targetId = cleanRename;
+  }
+
+  const collidesBuiltin = BUILTIN_DESCRIPTORS.some(b => b.id === targetId);
   if (collidesBuiltin) {
-    return {
-      ok: false,
-      error: `Template ID "${pkg.id}" conflicts with a built-in template. Rename its ID before importing.`
+    if (onConflict === 'rename') {
+      const taken = new Set(allBoxes().map(b => b.id));
+      BUILTIN_DESCRIPTORS.forEach(b => taken.add(b.id));
+      targetId = makeUniquePackageId(targetId, taken);
+    } else {
+      return {
+        ok: false,
+        error: `Template ID "${targetId}" conflicts with a built-in template. Rename its ID before importing.`
+      };
+    }
+  }
+
+  const existingCustom = getCustomBox(targetId);
+  if (existingCustom) {
+    if (onConflict === 'ask') {
+      return {
+        ok: false,
+        conflict: true,
+        id: targetId,
+        label: pkg.label,
+        existingLabel: existingCustom.label || targetId,
+        pkg,
+        error: `Template ID "${targetId}" already exists.`
+      };
+    }
+    if (onConflict === 'skip') {
+      return {
+        ok: false,
+        skipped: true,
+        id: targetId,
+        label: pkg.label
+      };
+    }
+    if (onConflict === 'rename') {
+      const taken = new Set(allBoxes().map(b => b.id));
+      BUILTIN_DESCRIPTORS.forEach(b => taken.add(b.id));
+      targetId = makeUniquePackageId(targetId, taken);
+    }
+  }
+
+  if (targetId !== pkg.id) {
+    pkg = {
+      ...pkg,
+      id: targetId,
+      customId: targetId,
+      blueprint: pkg.blueprint && typeof pkg.blueprint === 'object'
+        ? { ...pkg.blueprint, id: targetId }
+        : pkg.blueprint
     };
   }
 
@@ -341,10 +412,6 @@ export function importTemplatePackage(input, { allowOverwrite = true } = {}) {
     ...(pkg.fold3d ? { fold3d: pkg.fold3d } : {})
   };
 
-  if (!allowOverwrite) {
-    // Check handled by caller if desired; saveCustomBox updates existing ID by default
-  }
-
   const saved = saveCustomBox(record);
   if (!saved) {
     return { ok: false, error: 'Failed to save template to local storage.' };
@@ -359,6 +426,8 @@ export function importTemplatePackage(input, { allowOverwrite = true } = {}) {
     id: pkg.id,
     label: pkg.label,
     category: pkg.category,
+    overwritten: Boolean(existingCustom && targetId === existingCustom.id),
+    renamedFrom: targetId !== res.pkg.id ? res.pkg.id : null,
     hasFold3D: Boolean(pkg.fold3d),
     pkg
   };

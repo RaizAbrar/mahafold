@@ -5,7 +5,8 @@ import {
   validateTemplatePackage,
   exportTemplatePackage,
   importTemplatePackage,
-  isSafePackageIconSvg
+  isSafePackageIconSvg,
+  makeUniquePackageId
 } from '../src/template-package.js';
 import {
   allBoxes,
@@ -134,7 +135,26 @@ const collidePkg = exportTemplatePackage(getBox('rtebox'));
 const collideRes = importTemplatePackage(collidePkg);
 assert.equal(collideRes.ok, false, 'Must reject built-in ID collision');
 
-// 8. Security & validation rejection tests
+// 8. Multi-file bundle conflict policies (ask / skip / rename / unique ID)
+const uniqueId = makeUniquePackageId('custom_rte_pack', new Set(['custom_rte_pack', 'custom_rte_pack_2']));
+assert.equal(uniqueId, 'custom_rte_pack_3', 'makeUniquePackageId must skip taken suffixes');
+const askBase = exportTemplatePackage(getBox('rtebox'));
+askBase.id = 'bundle_item';
+askBase.label = 'Bundle Item';
+assert.equal(importTemplatePackage(askBase, { onConflict: 'ask' }).ok, true);
+const askConflict = importTemplatePackage(askBase, { onConflict: 'ask' });
+assert.equal(askConflict.ok, false);
+assert.equal(askConflict.conflict, true);
+const skipRes = importTemplatePackage(askBase, { onConflict: 'skip' });
+assert.equal(skipRes.ok, false);
+assert.equal(skipRes.skipped, true);
+const renameRes = importTemplatePackage(askBase, { onConflict: 'rename' });
+assert.equal(renameRes.ok, true);
+assert.equal(renameRes.id, 'bundle_item_2');
+assert.equal(renameRes.renamedFrom, 'bundle_item');
+assert.ok(getBox('bundle_item_2'), 'Renamed duplicate must register separately');
+
+// 9. Security & validation rejection tests
 assert.equal(isSafePackageIconSvg('<svg viewBox="0 0 24 24"><rect width="20" height="20"/></svg>'), true);
 assert.equal(isSafePackageIconSvg('<svg><script>alert(1)</script></svg>'), false);
 assert.equal(isSafePackageIconSvg('<svg onload="alert(1)"><rect width="1" height="1"/></svg>'), false);
