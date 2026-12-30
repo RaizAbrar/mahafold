@@ -1,5 +1,5 @@
 ﻿/**
- * Hot Dog Tray Box (hotdogtray) â€” Packaging Dieline Descriptor
+ * Hot Dog Tray Box (hotdogtray) — Packaging Dieline Descriptor
  * MAHAFOLD — Parametric Blueprint Template
  * (22 distinct sizes: L 20..500, W 20..300, H 20..120 mm, both A and U latch-notch regimes).
  *
@@ -614,7 +614,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

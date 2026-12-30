@@ -1,5 +1,5 @@
 ﻿/**
- * Reverse Tuck End Box (rtebox) â€” Packaging Dieline Descriptor (ECMA A20.20.03.01)
+ * Reverse Tuck End Box (rtebox) — Packaging Dieline Descriptor (ECMA A20.20.03.01)
  * MAHAFOLD — Parametric Blueprint Template
  * Topology: Strip / Tubular Carton
  */
@@ -256,7 +256,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

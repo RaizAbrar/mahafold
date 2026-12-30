@@ -1,5 +1,5 @@
 ﻿/**
- * Paper Bag (paperbag) â€” Packaging Dieline Descriptor
+ * Paper Bag (paperbag) — Packaging Dieline Descriptor
  * MAHAFOLD — Parametric Blueprint Template
  * Topology: Strip / Tubular Carton
  */
@@ -86,7 +86,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'bbox',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

@@ -1,5 +1,5 @@
 ﻿/**
- * Mailer Box (FEFCO 0427 / Roll End Front Tuck â€” REFT) Packaging Descriptor
+ * Mailer Box (FEFCO 0427 / Roll End Front Tuck — REFT) Packaging Descriptor
  * MAHAFOLD — Parametric Blueprint Template
  *   - 150 x 220 x 40 mm
  *   - 250 x 320 x 70 mm
@@ -31,7 +31,7 @@ export const STUDIO_BLUEPRINT = {
       "op": ">=",
       "rhs": 24,
       "severity": "error",
-      "message": "Width (W) must be at least 0.75Ã—H + 24 mm so lid side dust ears do not overlap."
+      "message": "Width (W) must be at least 0.75×H + 24 mm so lid side dust ears do not overlap."
     },
     {
       "id": "mb-w-tuck-fit",
@@ -39,7 +39,7 @@ export const STUDIO_BLUEPRINT = {
       "op": ">=",
       "rhs": 5,
       "severity": "warn",
-      "message": "Width (W) should be at least 0.95Ã—H + 5 mm so front tuck locking ears fit cleanly inside side walls."
+      "message": "Width (W) should be at least 0.95×H + 5 mm so front tuck locking ears fit cleanly inside side walls."
     }
   ],
   "variables": [
@@ -220,7 +220,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

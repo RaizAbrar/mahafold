@@ -1,5 +1,5 @@
 ﻿/**
- * Straight Tuck End Box (stebox) â€” Packaging Dieline Descriptor
+ * Straight Tuck End Box (stebox) — Packaging Dieline Descriptor
  * MAHAFOLD — Parametric Blueprint Template
  * Topology: Strip / Tubular Carton
  */
@@ -280,7 +280,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

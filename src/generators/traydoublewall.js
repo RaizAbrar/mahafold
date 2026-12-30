@@ -30,7 +30,7 @@ export const STUDIO_BLUEPRINT = {
       "op": ">=",
       "rhs": 0,
       "severity": "warn",
-      "message": "Length (L) should be at least 1.5Ã— Height (H) so folded corner webs do not touch."
+      "message": "Length (L) should be at least 1.5× Height (H) so folded corner webs do not touch."
     },
     {
       "id": "tdw-w-corner",
@@ -38,7 +38,7 @@ export const STUDIO_BLUEPRINT = {
       "op": ">=",
       "rhs": 0,
       "severity": "warn",
-      "message": "Width (W) should be at least 1.5Ã— Height (H) so folded corner webs do not touch."
+      "message": "Width (W) should be at least 1.5× Height (H) so folded corner webs do not touch."
     }
   ],
   "variables": [
@@ -201,7 +201,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

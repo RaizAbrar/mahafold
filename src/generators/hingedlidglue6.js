@@ -29,7 +29,7 @@ export const STUDIO_BLUEPRINT = {
       "op": "<=",
       "rhs": 0,
       "severity": "error",
-      "message": "Height (H) must be at most half the Width (0.5 Ã— W)"
+      "message": "Height (H) must be at most half the Width (0.5 × W)"
     },
     {
       "id": "w-min-ratio-h",
@@ -37,7 +37,7 @@ export const STUDIO_BLUEPRINT = {
       "op": ">=",
       "rhs": 0,
       "severity": "error",
-      "message": "Width (W) must be between 1.5Ã— and 3Ã— Height (H)",
+      "message": "Width (W) must be between 1.5× and 3× Height (H)",
       "group": "w-between-h"
     },
     {
@@ -46,7 +46,7 @@ export const STUDIO_BLUEPRINT = {
       "op": "<=",
       "rhs": 0,
       "severity": "error",
-      "message": "Width (W) must be between 1.5Ã— and 3Ã— Height (H)",
+      "message": "Width (W) must be between 1.5× and 3× Height (H)",
       "group": "w-between-h"
     }
   ],
@@ -148,7 +148,6 @@ export const boxtype1Descriptor = createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }

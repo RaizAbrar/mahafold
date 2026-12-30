@@ -137,10 +137,10 @@ export function limitsTrayHollowWallMm(L, W, H, rim = 7) {
   if (errors.length === 0) {
     const s = computeTrayHollowWallSpec({ L, W, H, rim });
     if (L < 1.5 * H) {
-      warnings.push(`Panjang L (${L} mm) kurang dari 1,5Ã— Tinggi H; periksa jarak antar gusset sudut.`);
+      warnings.push(`Panjang L (${L} mm) kurang dari 1,5× Tinggi H; periksa jarak antar gusset sudut.`);
     }
     if (W < 1.5 * H) {
-      warnings.push(`Lebar W (${W} mm) kurang dari 1,5Ã— Tinggi H; periksa ruang sayap pengunci ujung.`);
+      warnings.push(`Lebar W (${W} mm) kurang dari 1,5× Tinggi H; periksa ruang sayap pengunci ujung.`);
     }
     if (s.wingClamped) {
       warnings.push(`Ujung kait sayap dipangkas (${s.hookTip.toFixed(1)} mm) agar tidak menabrak dinding luar seberang.`);
@@ -183,7 +183,7 @@ export const STUDIO_BLUEPRINT = {
       "op": ">=",
       "rhs": 0,
       "severity": "warn",
-      "message": "Length (L) should be at least 1.5Ã— Height (H) so folded corner gussets do not touch."
+      "message": "Length (L) should be at least 1.5× Height (H) so folded corner gussets do not touch."
     },
     {
       "id": "thw-w-corner",
@@ -191,7 +191,7 @@ export const STUDIO_BLUEPRINT = {
       "op": ">=",
       "rhs": 0,
       "severity": "warn",
-      "message": "Width (W) should be at least 1.5Ã— Height (H) for smooth end-wing interlocking."
+      "message": "Width (W) should be at least 1.5× Height (H) for smooth end-wing interlocking."
     }
   ],
   "variables": [
@@ -396,7 +396,6 @@ export default createDescriptor({
   constraints: STUDIO_BLUEPRINT.constraints,
   blueprint: STUDIO_BLUEPRINT,
   bleedMode: 'offset',
-  sizeLabel: v => `${v.L} Ã— ${v.W} Ã— ${v.H} mm`,
   geometry(v) {
     return evaluateBlueprint(STUDIO_BLUEPRINT, v);
   }
