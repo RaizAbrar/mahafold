@@ -20,6 +20,8 @@ import { evalRule, evalCondition, normalizeRule, validateRule } from './expr.js'
 import { check as checkConstraintRules } from '../constraints.js';
 import {
   solveCustomFlapSD,
+  solveCustomPath2D,
+  buildFilletedPathCmds,
   mapEdgeSDToClockwiseXY,
   makeEdgeFrame,
   makeRectEdgeFrame,
@@ -74,6 +76,33 @@ export function buildCurvedSegmentCmds(x1, y1, x2, y2, nx, ny, bulge) {
 }
 
 /**
+ * Resolve conditional IF / ELSE branches (`cases`) on an edge attachment against `localScope`.
+ * Returns `{ att, matchedCaseId, matchedCaseIndex, disabled }`.
+ */
+export function resolveEdgeAttachment(attRaw, localScope = {}) {
+  const baseAtt = attRaw && typeof attRaw === 'object' ? attRaw : { type: 'none' };
+  if (baseAtt.enabled === false || !evalCondition(baseAtt.enabledWhen, localScope)) {
+    return { att: { type: 'none' }, matchedCaseId: null, matchedCaseIndex: -1, disabled: true };
+  }
+  if (Array.isArray(baseAtt.cases) && baseAtt.cases.length > 0) {
+    for (let i = 0; i < baseAtt.cases.length; i++) {
+      const c = baseAtt.cases[i];
+      if (!c || typeof c !== 'object' || c.enabled === false || !c.edge || typeof c.edge !== 'object') continue;
+      const whenStr = String(c.when ?? '').trim();
+      if (whenStr !== '' && evalCondition(whenStr, localScope)) {
+        return {
+          att: c.edge,
+          matchedCaseId: c.id || `case_${i}`,
+          matchedCaseIndex: i,
+          disabled: false
+        };
+      }
+    }
+  }
+  return { att: baseAtt, matchedCaseId: null, matchedCaseIndex: -1, disabled: false };
+}
+
+/**
  * Build outer contour elements, internal folds, and internal cuts for one panel edge.
  * Accepts either an oriented EdgeFrame `(att, frame, scope)` or legacy `(att, side, rect, scope)`.
  */
@@ -92,9 +121,9 @@ export function buildEdgeAttachment(attRaw, frameOrSide, rectOrScope, maybeScope
 
   const edgeLen = Math.max(1, frame.len);
   const localScope = { ...scope, edgeLen };
-  const att = attRaw && typeof attRaw === 'object' ? attRaw : { type: 'none' };
-  const isEnabled = att.enabled !== false && evalCondition(att.enabledWhen, localScope);
-  const type = isEnabled ? (att.type || 'none') : 'none';
+  const resolved = resolveEdgeAttachment(attRaw, localScope);
+  const att = resolved.att;
+  const type = resolved.disabled ? 'none' : (att.type || 'none');
   const [edgeNx, edgeNy] = [frame.nx, frame.ny];
 
   const folds = [];
@@ -152,27 +181,116 @@ export function buildEdgeAttachment(attRaw, frameOrSide, rectOrScope, maybeScope
         }
       };
 
-      if (ef.kind === 'polyline' && Array.isArray(ef.points) && ef.points.length >= 2) {
+      const emitSDPath = (ptsSD, close = false, mirror = false) => {
+        const emitOne = (pts) => {
+          const xyPts = pts.map(p => {
+            const [x, y] = edgeFramePointToXY(frame, p.s, p.d);
+            const pt = { x, y, r: p.r || 0 };
+            if (Array.isArray(p.inCubics) && p.inCubics.length > 0) {
+              pt.inCubics = p.inCubics.map(c => {
+                const [c1x, c1y] = edgeFramePointToXY(frame, c[0], c[1]);
+                const [c2x, c2y] = edgeFramePointToXY(frame, c[2], c[3]);
+                const [ex, ey] = edgeFramePointToXY(frame, c[4], c[5]);
+                return [c1x, c1y, c2x, c2y, ex, ey];
+              });
+            }
+            return pt;
+          });
+          if (xyPts.length < 2) return;
+          const cmds = buildFilletedPathCmds(xyPts, close);
+          if (cmds.length < 2) return;
+          if (isCut) cuts.push(cmds);
+          else folds.push(cmds);
+        };
+        emitOne(ptsSD);
+        if (mirror) {
+          emitOne(ptsSD.map(p => ({
+            s: edgeLen - p.s,
+            d: p.d,
+            r: p.r || 0,
+            ...(Array.isArray(p.inCubics) ? {
+              inCubics: p.inCubics.map(c => [edgeLen - c[0], c[1], edgeLen - c[2], c[3], edgeLen - c[4], c[5]])
+            } : {})
+          })));
+        }
+      };
+
+      if (ef.kind === 'path') {
+        const startS = evalRule(ef.startSRule ?? 15, localScope, 15);
+        const startD = evalRule(ef.startDRule ?? 15, localScope, 15);
+        const startR = Math.max(0, evalRule(ef.startRadiusRule ?? 0, localScope, 0));
+        const pts2D = solveCustomPath2D(ef.segments || [], startS, startD, localScope, {
+          axisBUp: true,
+          edgeLen,
+          startRadius: startR
+        });
+        const ptsSD = pts2D.map(p => ({
+          s: p.a,
+          d: p.b,
+          r: p.r || 0,
+          ...(p.inCubics ? { inCubics: p.inCubics } : {})
+        }));
+        emitSDPath(ptsSD, Boolean(ef.close), Boolean(ef.mirror));
+      } else if (ef.kind === 'hook_tab') {
+        const s0 = evalRule(ef.sRule ?? 15, localScope, 15);
+        const d0 = evalRule(ef.dRule ?? 30, localScope, 30);
+        const dirSign = ef.pointDir === 'out' ? 1 : -1;
+        const w = Math.max(2, evalRule(ef.widthRule ?? 20, localScope, 20));
+        const dep = Math.max(2, evalRule(ef.depthRule ?? 22, localScope, 22));
+        const bev = clamp(Math.max(0, evalRule(ef.bevelRule ?? 2, localScope, 2)), 0, Math.min(0.35 * w, 0.45 * dep));
+        const r = Math.max(0, evalRule(ef.radiusRule ?? 7.5, localScope, 7.5));
+        const ptsSD = bev > 0.05
+          ? [
+              { s: s0, d: d0, r: 0 },
+              { s: s0 + bev, d: d0 + dirSign * bev, r: 0 },
+              { s: s0 + bev, d: d0 + dirSign * dep, r },
+              { s: s0 + w - bev, d: d0 + dirSign * dep, r },
+              { s: s0 + w - bev, d: d0 + dirSign * bev, r: 0 },
+              { s: s0 + w, d: d0, r: 0 }
+            ]
+          : [
+              { s: s0, d: d0, r: 0 },
+              { s: s0, d: d0 + dirSign * dep, r },
+              { s: s0 + w, d: d0 + dirSign * dep, r },
+              { s: s0 + w, d: d0, r: 0 }
+            ];
+        emitSDPath(ptsSD, false, Boolean(ef.mirror));
+      } else if (ef.kind === 'lock_slot') {
+        const s0 = evalRule(ef.sRule ?? 18, localScope, 18);
+        const d0 = evalRule(ef.dRule ?? 15, localScope, 15);
+        const bSign = ef.bulgeDir === 'forward' ? 1 : -1;
+        const span = Math.max(4, evalRule(ef.spanRule ?? 25, localScope, 25));
+        const dep = Math.max(0.5, evalRule(ef.depthRule ?? 3, localScope, 3));
+        const bev = clamp(Math.max(0, evalRule(ef.bevelRule ?? 3, localScope, 3)), 0, 0.45 * span);
+        const r = Math.max(0, evalRule(ef.radiusRule ?? 2, localScope, 2));
+        const ptsSD = [
+          { s: s0, d: d0, r: 0 },
+          { s: s0 + bSign * dep, d: d0 + bev, r },
+          { s: s0 + bSign * dep, d: d0 + span - bev, r },
+          { s: s0, d: d0 + span, r: 0 }
+        ];
+        emitSDPath(ptsSD, false, Boolean(ef.mirror));
+      } else if (ef.kind === 'u_cut') {
+        const sCenter = evalRule(ef.sRule ?? '0.5 * edgeLen', localScope, 0.5 * edgeLen);
+        const d0 = evalRule(ef.dRule ?? 20, localScope, 20);
+        const dirSign = ef.pointDir === 'out' ? 1 : -1;
+        const w = Math.max(2, evalRule(ef.widthRule ?? 22, localScope, 22));
+        const dep = Math.max(1, evalRule(ef.depthRule ?? 14, localScope, 14));
+        const r = Math.max(0, evalRule(ef.radiusRule ?? 11, localScope, 11));
+        const ptsSD = [
+          { s: sCenter - 0.5 * w, d: d0, r: 0 },
+          { s: sCenter - 0.5 * w, d: d0 + dirSign * dep, r },
+          { s: sCenter + 0.5 * w, d: d0 + dirSign * dep, r },
+          { s: sCenter + 0.5 * w, d: d0, r: 0 }
+        ];
+        emitSDPath(ptsSD, false, Boolean(ef.mirror));
+      } else if (ef.kind === 'polyline' && Array.isArray(ef.points) && ef.points.length >= 2) {
         const ptsSD = ef.points.map(pt => ({
           s: evalRule(pt.sRule ?? pt.s ?? 0, localScope, 0),
           d: evalRule(pt.dRule ?? pt.d ?? 0, localScope, 0),
           r: Math.max(0, evalRule(pt.rRule ?? pt.r ?? 0, localScope, 0))
         }));
-        const emitPoly = (polySD) => {
-          const xyPts = polySD.map(p => {
-            const [x, y] = edgeFramePointToXY(frame, p.s, p.d);
-            return { x, y, r: p.r || 0 };
-          });
-          if (xyPts.length < 2) return;
-          const els = filletPolylineToElements(xyPts);
-          const cmds = buildPathCmds([xyPts[0].x, xyPts[0].y], els, { close: Boolean(ef.close) });
-          if (isCut) cuts.push(cmds);
-          else folds.push(cmds);
-        };
-        emitPoly(ptsSD);
-        if (ef.mirror) {
-          emitPoly(ptsSD.map(p => ({ s: edgeLen - p.s, d: p.d, r: p.r })));
-        }
+        emitSDPath(ptsSD, Boolean(ef.close), Boolean(ef.mirror));
       } else if ((ef.kind || 'across') === 'across') {
         const dVal = evalRule(ef.dRule ?? 15, localScope, 15);
         const s0 = clamp(evalRule(ef.startInsetRule ?? 0, localScope, 0), -edgeLen, edgeLen * 0.49);
@@ -537,7 +655,24 @@ function transformCmdsByFrame(cmds, toGlobal) {
 function buildPanelCutouts(cutouts, panelMap, scope) {
   const folds = [];
   const cuts = [];
-  if (!Array.isArray(cutouts)) return { folds, cuts };
+  const hitCutouts = [];
+  if (!Array.isArray(cutouts)) return { folds, cuts, hitCutouts };
+
+  const pushHitCmds = (item, cmdsOrLine) => {
+    if (!item?.id || !cmdsOrLine) return;
+    let cmds = cmdsOrLine;
+    if (Array.isArray(cmdsOrLine) && typeof cmdsOrLine[0] === 'number' && cmdsOrLine.length >= 4) {
+      cmds = [['M', cmdsOrLine[0], cmdsOrLine[1]], ['L', cmdsOrLine[2], cmdsOrLine[3]]];
+    }
+    if (!Array.isArray(cmds) || cmds.length < 2) return;
+    hitCutouts.push({
+      id: item.id,
+      panelId: item.panelId || '',
+      name: item.name || item.shape || 'Cutout',
+      layer: item.layer === 'fold' ? 'fold' : 'cut',
+      cmds
+    });
+  };
 
   for (const item of cutouts) {
     if (!item || typeof item !== 'object' || item.enabled === false) continue;
@@ -579,7 +714,97 @@ function buildPanelCutouts(cutouts, panelMap, scope) {
     const shape = item.shape || 'circle';
     const isFold = item.layer === 'fold';
 
-    if (shape === 'line') {
+    const emitLocalPath = (ptsLocal, close = false, mirrorX = false) => {
+      const emitOne = (pts) => {
+        const globalPts = pts.map(p => {
+          const [gx, gy] = toGlobal(p.x, p.y);
+          const pt = { x: gx, y: gy, r: p.r || 0 };
+          if (Array.isArray(p.inCubics) && p.inCubics.length > 0) {
+            pt.inCubics = p.inCubics.map(c => {
+              const [c1x, c1y] = toGlobal(c[0], c[1]);
+              const [c2x, c2y] = toGlobal(c[2], c[3]);
+              const [ex, ey] = toGlobal(c[4], c[5]);
+              return [c1x, c1y, c2x, c2y, ex, ey];
+            });
+          }
+          return pt;
+        });
+        if (globalPts.length < 2) return;
+        const cmds = buildFilletedPathCmds(globalPts, close);
+        if (cmds.length < 2) return;
+        if (isFold) folds.push(cmds);
+        else cuts.push(cmds);
+        pushHitCmds(item, cmds);
+      };
+      emitOne(ptsLocal);
+      if (mirrorX) {
+        emitOne(ptsLocal.map(p => ({
+          x: -p.x,
+          y: p.y,
+          r: p.r || 0,
+          ...(Array.isArray(p.inCubics) ? {
+            inCubics: p.inCubics.map(c => [-c[0], c[1], -c[2], c[3], -c[4], c[5]])
+          } : {})
+        })));
+      }
+    };
+
+    const orientOffset = (along, depth, orient = 'down') => {
+      if (orient === 'up') return [cx + along, cy - depth];
+      if (orient === 'right') return [cx + depth, cy + along];
+      if (orient === 'left') return [cx - depth, cy + along];
+      return [cx + along, cy + depth];
+    };
+
+    if (shape === 'path') {
+      const startR = Math.max(0, evalRule(item.startRadiusRule ?? 0, localScope, 0));
+      const pts2D = solveCustomPath2D(item.segments || [], cx, cy, localScope, {
+        axisBUp: false,
+        startRadius: startR
+      });
+      emitLocalPath(
+        pts2D.map(p => ({ x: p.a, y: p.b, r: p.r || 0, ...(p.inCubics ? { inCubics: p.inCubics } : {}) })),
+        Boolean(item.close),
+        Boolean(item.mirrorX)
+      );
+    } else if (shape === 'hook_tab') {
+      const orient = item.orient || 'down';
+      const w = Math.max(2, evalRule(item.widthRule ?? 20, localScope, 20));
+      const dep = Math.max(2, evalRule(item.depthRule ?? 22, localScope, 22));
+      const bev = clamp(Math.max(0, evalRule(item.bevelRule ?? 2, localScope, 2)), 0, Math.min(0.35 * w, 0.45 * dep));
+      const r = Math.max(0, evalRule(item.radiusRule ?? 7.5, localScope, 7.5));
+      const raw = bev > 0.05
+        ? [[0, 0, 0], [bev, bev, 0], [bev, dep, r], [w - bev, dep, r], [w - bev, bev, 0], [w, 0, 0]]
+        : [[0, 0, 0], [0, dep, r], [w, dep, r], [w, 0, 0]];
+      const pts = raw.map(([a, d, rad]) => {
+        const [px, py] = orientOffset(a, d, orient);
+        return { x: px, y: py, r: rad };
+      });
+      emitLocalPath(pts, false, Boolean(item.mirrorX));
+    } else if (shape === 'lock_slot') {
+      const orient = item.orient || 'left';
+      const span = Math.max(4, evalRule(item.spanRule ?? 25, localScope, 25));
+      const dep = Math.max(0.5, evalRule(item.depthRule ?? 3, localScope, 3));
+      const bev = clamp(Math.max(0, evalRule(item.bevelRule ?? 3, localScope, 3)), 0, 0.45 * span);
+      const r = Math.max(0, evalRule(item.radiusRule ?? 2, localScope, 2));
+      const raw = [[0, 0, 0], [bev, dep, r], [span - bev, dep, r], [span, 0, 0]];
+      const pts = raw.map(([a, d, rad]) => {
+        const [px, py] = orientOffset(a, d, orient);
+        return { x: px, y: py, r: rad };
+      });
+      emitLocalPath(pts, false, Boolean(item.mirrorX));
+    } else if (shape === 'u_cut') {
+      const orient = item.orient || 'down';
+      const w = Math.max(2, evalRule(item.widthRule ?? 22, localScope, 22));
+      const dep = Math.max(1, evalRule(item.depthRule ?? 14, localScope, 14));
+      const r = Math.max(0, evalRule(item.radiusRule ?? 11, localScope, 11));
+      const raw = [[-0.5 * w, 0, 0], [-0.5 * w, dep, r], [0.5 * w, dep, r], [0.5 * w, 0, 0]];
+      const pts = raw.map(([a, d, rad]) => {
+        const [px, py] = orientOffset(a, d, orient);
+        return { x: px, y: py, r: rad };
+      });
+      emitLocalPath(pts, false, Boolean(item.mirrorX));
+    } else if (shape === 'line') {
       let dx = 0;
       let dy = 0;
       if (item.lineMode === 'delta') {
@@ -600,15 +825,20 @@ function buildPanelCutouts(cutouts, panelMap, scope) {
       const curvedLocal = buildCurvedSegmentCmds(cx, cy, lx2, ly2, lnx, lny, bulge);
       if (isFold) {
         if (curvedLocal) {
-          folds.push(transformCmdsByFrame(curvedLocal, toGlobal));
+          const gCmds = transformCmdsByFrame(curvedLocal, toGlobal);
+          folds.push(gCmds);
+          pushHitCmds(item, gCmds);
         } else {
           const [gx1, gy1] = toGlobal(cx, cy);
           const [gx2, gy2] = toGlobal(lx2, ly2);
           folds.push([gx1, gy1, gx2, gy2]);
+          pushHitCmds(item, [gx1, gy1, gx2, gy2]);
         }
       } else {
         const localCmds = curvedLocal || buildPathCmds([cx, cy], [['L', [lx2, ly2]]], { close: false });
-        cuts.push(transformCmdsByFrame(localCmds, toGlobal));
+        const gCmds = transformCmdsByFrame(localCmds, toGlobal);
+        cuts.push(gCmds);
+        pushHitCmds(item, gCmds);
       }
     } else if (shape === 'circle') {
       const r = Math.max(0.5, evalRule(item.diameterRule ?? 16, localScope, 16) / 2);
@@ -619,6 +849,7 @@ function buildPanelCutouts(cutouts, panelMap, scope) {
       const cmds = transformCmdsByFrame(buildPathCmds([cx + r, cy], els, { close: true }), toGlobal);
       if (isFold) folds.push(cmds);
       else cuts.push(cmds);
+      pushHitCmds(item, cmds);
     } else if (shape === 'stadium') {
       const sw = Math.max(1, evalRule(item.wRule ?? 60, localScope, 60));
       const sh = Math.max(1, evalRule(item.hRule ?? 18, localScope, 18));
@@ -635,6 +866,7 @@ function buildPanelCutouts(cutouts, panelMap, scope) {
         const openCmds = transformCmdsByFrame(buildPathCmds([leftCx, cy - r], els, { close: false }), toGlobal);
         if (isFold) folds.push(openCmds);
         else cuts.push(openCmds);
+        pushHitCmds(item, openCmds);
         if (item.topCrease && halfStraight > 0.1) {
           const [gx1, gy1] = toGlobal(leftCx, cy - r);
           const [gx2, gy2] = toGlobal(rightCx, cy - r);
@@ -644,6 +876,7 @@ function buildPanelCutouts(cutouts, panelMap, scope) {
         const cmds = transformCmdsByFrame(stadiumSlotCmds(cx, cy, sw, sh), toGlobal);
         if (isFold) folds.push(cmds);
         else cuts.push(cmds);
+        pushHitCmds(item, cmds);
       }
     } else if (shape === 'polyline' && Array.isArray(item.points) && item.points.length >= 2) {
       const poly = item.points.map(pt => ({
@@ -651,10 +884,7 @@ function buildPanelCutouts(cutouts, panelMap, scope) {
         y: cy + evalRule(pt.yRule ?? pt.y ?? 0, localScope, 0),
         r: Math.max(0, evalRule(pt.rRule ?? pt.r ?? 0, localScope, 0))
       }));
-      const els = filletPolylineToElements(poly);
-      const cmds = transformCmdsByFrame(buildPathCmds([poly[0].x, poly[0].y], els, { close: Boolean(item.close) }), toGlobal);
-      if (isFold) folds.push(cmds);
-      else cuts.push(cmds);
+      emitLocalPath(poly, Boolean(item.close), Boolean(item.mirrorX));
     } else if (shape === 'rect') {
       const rw = Math.max(2, evalRule(item.wRule ?? 40, localScope, 40));
       const rh = Math.max(2, evalRule(item.hRule ?? 30, localScope, 30));
@@ -675,10 +905,11 @@ function buildPanelCutouts(cutouts, panelMap, scope) {
       const cmds = transformCmdsByFrame(buildPathCmds([cx, y0], els, { close: true }), toGlobal);
       if (isFold) folds.push(cmds);
       else cuts.push(cmds);
+      pushHitCmds(item, cmds);
     }
   }
 
-  return { folds, cuts };
+  return { folds, cuts, hitCutouts };
 }
 
 /**
@@ -793,8 +1024,9 @@ function computePolyBBox(verts) {
  * Return ordered edge descriptors { key, label } for the tray base panel.
  */
 export function getBaseEdgeSpecs(baseCfg = {}) {
-  if (baseCfg?.shape === 'polygon') {
-    const n = clamp(Math.round(Number(baseCfg.sides) || 6), 3, 12);
+  const sh = baseCfg?.shape;
+  if (sh === 'polygon' || sh === 'hexagon' || sh === 'octagon') {
+    const n = sh === 'hexagon' ? 6 : (sh === 'octagon' ? 8 : clamp(Math.round(Number(baseCfg.sides) || 6), 3, 12));
     return Array.from({ length: n }, (_, i) => ({
       key: `e${i}`,
       label: `Sisi ${i + 1}`
@@ -819,16 +1051,23 @@ export function walkBlueprintPanels(blueprint = {}) {
   const walkChild = (node, parentId, edgeKey, depth, container) => {
     if (depth > 12 || !node || typeof node !== 'object' || node.enabled === false) return;
     const cid = node.id || (parentId === 'base' ? `wall_${edgeKey}` : `${parentId}_${edgeKey}`);
-    const freeEdgeSpecs = node.shape === 'triangle'
-      ? [
-          { key: 'left', label: 'Kiri' },
-          { key: 'right', label: 'Kanan' }
-        ]
-      : [
-          { key: 'left', label: 'Kiri' },
-          { key: 'outer', label: 'Luar' },
-          { key: 'right', label: 'Kanan' }
-        ];
+    let freeEdgeSpecs;
+    if (node.shape === 'triangle') {
+      freeEdgeSpecs = [
+        { key: 'left', label: 'Kiri' },
+        { key: 'right', label: 'Kanan' }
+      ];
+    } else if (node.shape === 'hexagon') {
+      freeEdgeSpecs = Array.from({ length: 5 }, (_, idx) => ({ key: `e${idx}`, label: `Sisi ${idx + 1}` }));
+    } else if (node.shape === 'octagon') {
+      freeEdgeSpecs = Array.from({ length: 7 }, (_, idx) => ({ key: `e${idx}`, label: `Sisi ${idx + 1}` }));
+    } else {
+      freeEdgeSpecs = [
+        { key: 'left', label: 'Kiri' },
+        { key: 'outer', label: 'Luar' },
+        { key: 'right', label: 'Kanan' }
+      ];
+    }
     result.push({
       id: cid,
       name: node.name || cid.toUpperCase(),
@@ -880,8 +1119,22 @@ export function walkBlueprintPanels(blueprint = {}) {
       const pid = p.id || `p${i + 1}`;
       const freeEdgeSpecs = [];
       if (i === 0) freeEdgeSpecs.push({ key: 'left', label: 'Kiri' });
-      if (p.shape !== 'triangle') freeEdgeSpecs.push({ key: 'top', label: 'Atas' });
-      freeEdgeSpecs.push({ key: 'bottom', label: 'Bawah' });
+      if (p.shape === 'hexagon') {
+        freeEdgeSpecs.push({ key: 'top_l', label: 'Atas Kiri' });
+        freeEdgeSpecs.push({ key: 'top_r', label: 'Atas Kanan' });
+        freeEdgeSpecs.push({ key: 'bot_r', label: 'Bawah Kanan' });
+        freeEdgeSpecs.push({ key: 'bot_l', label: 'Bawah Kiri' });
+      } else if (p.shape === 'octagon') {
+        freeEdgeSpecs.push({ key: 'top_l', label: 'Atas Kiri' });
+        freeEdgeSpecs.push({ key: 'top', label: 'Atas' });
+        freeEdgeSpecs.push({ key: 'top_r', label: 'Atas Kanan' });
+        freeEdgeSpecs.push({ key: 'bot_r', label: 'Bawah Kanan' });
+        freeEdgeSpecs.push({ key: 'bottom', label: 'Bawah' });
+        freeEdgeSpecs.push({ key: 'bot_l', label: 'Bawah Kiri' });
+      } else {
+        if (p.shape !== 'triangle') freeEdgeSpecs.push({ key: 'top', label: 'Atas' });
+        freeEdgeSpecs.push({ key: 'bottom', label: 'Bawah' });
+      }
       if (i === rawPanels.length - 1) freeEdgeSpecs.push({ key: 'right', label: 'Kanan' });
 
       result.push({
@@ -913,8 +1166,8 @@ export function walkBlueprintPanels(blueprint = {}) {
 function resolveBasePolygon(baseCfg = {}, scope = {}) {
   const shape = baseCfg.shape || 'rect';
 
-  if (shape === 'polygon') {
-    const n = clamp(Math.round(Number(baseCfg.sides) || 6), 3, 12);
+  if (shape === 'polygon' || shape === 'hexagon' || shape === 'octagon') {
+    const n = shape === 'hexagon' ? 6 : (shape === 'octagon' ? 8 : clamp(Math.round(Number(baseCfg.sides) || 6), 3, 12));
     const rotDeg = evalRule(baseCfg.rotationRule ?? 0, scope, 0);
     let R;
     if (baseCfg.sizeMode === 'radius') {
@@ -1038,7 +1291,7 @@ function resolveBasePolygon(baseCfg = {}, scope = {}) {
 /**
  * Resolve child panel polygon, CW free edge frames, and local panelFrame from parent EdgeFrame.
  */
-function resolveChildPanelGeometry(childNode, parentFrame, scope) {
+function resolveChildPanelGeometry(childNode, parentFrame, scope, clampOpts = {}) {
   const parentEdgeLen = Math.max(1, parentFrame.len);
   const localScope = { ...scope, edgeLen: parentEdgeLen, parentEdgeLen };
 
@@ -1048,7 +1301,7 @@ function resolveChildPanelGeometry(childNode, parentFrame, scope) {
     const reqW = clamp(
       Math.max(2, evalRule(childNode.attachWidthRule ?? parentEdgeLen, localScope, parentEdgeLen)),
       2,
-      parentEdgeLen
+      Math.max(parentEdgeLen * 4, 2000)
     );
     const align = childNode.attachAlign || 'center';
     if (align === 'start') {
@@ -1062,12 +1315,19 @@ function resolveChildPanelGeometry(childNode, parentFrame, scope) {
       inE = inS;
     }
   } else {
-    inS = clamp(Math.max(0, evalRule(childNode.insetStartRule ?? 0, localScope, 0)), 0, parentEdgeLen * 0.45);
-    inE = clamp(Math.max(0, evalRule(childNode.insetEndRule ?? 0, localScope, 0)), 0, parentEdgeLen * 0.45);
+    // Negative inset widens child panel past parent edge (+board overhang); keep remaining span >= 2mm
+    const maxOverhang = -Math.max(20, parentEdgeLen * 1.5);
+    inS = clamp(evalRule(childNode.insetStartRule ?? 0, localScope, 0), maxOverhang, parentEdgeLen * 0.45);
+    inE = clamp(evalRule(childNode.insetEndRule ?? 0, localScope, 0), maxOverhang, parentEdgeLen * 0.45);
   }
 
-  const inA = parentFrame.reverseS ? inE : inS;
-  const inB = parentFrame.reverseS ? inS : inE;
+  let inA = parentFrame.reverseS ? inE : inS;
+  let inB = parentFrame.reverseS ? inS : inE;
+
+  // Prevent 180° collinear cut-backtracking spikes and physical corner overlap when an adjacent
+  // parent edge at the shared corner hosts an active sibling wall/child panel.
+  if (clampOpts.blockOverhangA && inA < 0) inA = 0;
+  if (clampOpts.blockOverhangB && inB < 0) inB = 0;
 
   const P0 = [
     parentFrame.ax + parentFrame.ux * inA,
@@ -1077,15 +1337,68 @@ function resolveChildPanelGeometry(childNode, parentFrame, scope) {
     parentFrame.bx - parentFrame.ux * inB,
     parentFrame.by - parentFrame.uy * inB
   ];
+  const seamStartT = clamp(inA, 0, parentEdgeLen);
+  const seamEndT = clamp(parentEdgeLen - inB, 0, parentEdgeLen);
+  const seamP0 = [
+    parentFrame.ax + parentFrame.ux * seamStartT,
+    parentFrame.ay + parentFrame.uy * seamStartT
+  ];
+  const seamP3 = [
+    parentFrame.ax + parentFrame.ux * seamEndT,
+    parentFrame.ay + parentFrame.uy * seamEndT
+  ];
   const baseLen = Math.max(2, Math.hypot(P3[0] - P0[0], P3[1] - P0[1]));
   const childScope = { ...localScope, baseLen };
-  const d = Math.max(3, evalRule(childNode.depthRule ?? 'H', childScope, scope.H || 50));
   const shape = childNode.shape || 'rect';
+  const defaultDepthFallback = shape === 'hexagon'
+    ? baseLen * Math.sqrt(3)
+    : (shape === 'octagon' ? baseLen * (1 + Math.SQRT2) : (scope.H || 50));
+  const d = Math.max(3, evalRule(childNode.depthRule ?? 'H', childScope, defaultDepthFallback));
 
   let poly;
   let freeEdges;
 
-  if (shape === 'triangle') {
+  if (shape === 'hexagon') {
+    const k = childNode.propMode === 'custom' ? d / (baseLen * Math.sqrt(3)) : 1;
+    const dx = baseLen * 0.5;
+    const dy = baseLen * Math.sqrt(3) * 0.5 * k;
+    const V1 = [P0[0] - parentFrame.ux * dx + parentFrame.nx * dy, P0[1] - parentFrame.uy * dx + parentFrame.ny * dy];
+    const V2 = [P0[0] + parentFrame.nx * (2 * dy), P0[1] + parentFrame.ny * (2 * dy)];
+    const V3 = [P3[0] + parentFrame.nx * (2 * dy), P3[1] + parentFrame.ny * (2 * dy)];
+    const V4 = [P3[0] + parentFrame.ux * dx + parentFrame.nx * dy, P3[1] + parentFrame.uy * dx + parentFrame.ny * dy];
+    poly = [P0, V1, V2, V3, V4, P3];
+    const ptsSeq = [P0, V1, V2, V3, V4, P3];
+    freeEdges = [];
+    for (let ei = 0; ei < 5; ei++) {
+      const kIdx = parentFrame.reverseS ? 4 - ei : ei;
+      freeEdges.push({
+        key: `e${kIdx}`,
+        frame: makeEdgeFrame(ptsSeq[ei][0], ptsSeq[ei][1], ptsSeq[ei + 1][0], ptsSeq[ei + 1][1], { reverseS: false })
+      });
+    }
+  } else if (shape === 'octagon') {
+    const k = childNode.propMode === 'custom' ? d / (baseLen * (1 + Math.SQRT2)) : 1;
+    const c = baseLen * Math.SQRT1_2;
+    const dy1 = c * k;
+    const dy2 = baseLen * k;
+    const totH = 2 * dy1 + dy2;
+    const V1 = [P0[0] - parentFrame.ux * c + parentFrame.nx * dy1, P0[1] - parentFrame.uy * c + parentFrame.ny * dy1];
+    const V2 = [P0[0] - parentFrame.ux * c + parentFrame.nx * (dy1 + dy2), P0[1] - parentFrame.uy * c + parentFrame.ny * (dy1 + dy2)];
+    const V3 = [P0[0] + parentFrame.nx * totH, P0[1] + parentFrame.ny * totH];
+    const V4 = [P3[0] + parentFrame.nx * totH, P3[1] + parentFrame.ny * totH];
+    const V5 = [P3[0] + parentFrame.ux * c + parentFrame.nx * (dy1 + dy2), P3[1] + parentFrame.uy * c + parentFrame.ny * (dy1 + dy2)];
+    const V6 = [P3[0] + parentFrame.ux * c + parentFrame.nx * dy1, P3[1] + parentFrame.uy * c + parentFrame.ny * dy1];
+    poly = [P0, V1, V2, V3, V4, V5, V6, P3];
+    const ptsSeq = [P0, V1, V2, V3, V4, V5, V6, P3];
+    freeEdges = [];
+    for (let ei = 0; ei < 7; ei++) {
+      const kIdx = parentFrame.reverseS ? 6 - ei : ei;
+      freeEdges.push({
+        key: `e${kIdx}`,
+        frame: makeEdgeFrame(ptsSeq[ei][0], ptsSeq[ei][1], ptsSeq[ei + 1][0], ptsSeq[ei + 1][1], { reverseS: false })
+      });
+    }
+  } else if (shape === 'triangle') {
     const apexShift = evalRule(childNode.apexOffsetRule ?? 0, childScope, 0);
     const signedShift = (parentFrame.reverseS ? -1 : 1) * apexShift;
     const midBase = [(P0[0] + P3[0]) / 2, (P0[1] + P3[1]) / 2];
@@ -1159,6 +1472,8 @@ function resolveChildPanelGeometry(childNode, parentFrame, scope) {
     inB,
     P0,
     P3,
+    seamP0,
+    seamP3,
     poly,
     freeEdges,
     centroid,
@@ -1191,7 +1506,50 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
   const rawHitPanels = [];
   const rawHitEdges = [];
   const rawHitSeamFolds = [];
+  const wantRigData = Boolean(options.includeRigData);
+  const rawRigPanels = wantRigData ? [] : null;
+  const rawRigFlaps = wantRigData ? [] : null;
   const panelFolds = blueprint.panelFolds && typeof blueprint.panelFolds === 'object' ? blueprint.panelFolds : {};
+
+  const flattenElementsToPoly = (startX, startY, elements, endX, endY) => {
+    const pts = [[round3(startX), round3(startY)]];
+    const pushPt = (x, y) => {
+      const rx = round3(x);
+      const ry = round3(y);
+      const prev = pts[pts.length - 1];
+      if (!prev || Math.hypot(rx - prev[0], ry - prev[1]) > 0.01) {
+        pts.push([rx, ry]);
+      }
+    };
+    let cx = startX;
+    let cy = startY;
+    for (const el of elements || []) {
+      if (!Array.isArray(el) || el.length < 2) continue;
+      if (el[0] === 'L' && Array.isArray(el[1])) {
+        pushPt(el[1][0], el[1][1]);
+        cx = el[1][0];
+        cy = el[1][1];
+      } else if (el[0] === 'C' && Array.isArray(el[1]) && Array.isArray(el[2]) && Array.isArray(el[3])) {
+        const [x1, y1] = el[1];
+        const [x2, y2] = el[2];
+        const [x3, y3] = el[3];
+        const steps = 8;
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const u = 1 - t;
+          const px = u * u * u * cx + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+          const py = u * u * u * cy + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+          pushPt(px, py);
+        }
+        cx = x3;
+        cy = y3;
+      }
+    }
+    if (Math.hypot(endX - pts[pts.length - 1][0], endY - pts[pts.length - 1][1]) > 0.05) {
+      pushPt(endX, endY);
+    }
+    return pts;
+  };
 
   const emitControlledSeamFold = (seamId, label, x1, y1, x2, y2) => {
     const cfg = panelFolds[seamId] && typeof panelFolds[seamId] === 'object' ? panelFolds[seamId] : {};
@@ -1245,6 +1603,7 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
       edgeKey,
       side: edgeKey,
       type: att?.type || 'none',
+      edgeLen: round3(frame.len),
       x1: round3(frame.ax),
       y1: round3(frame.ay),
       x2: round3(frame.bx),
@@ -1268,22 +1627,46 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
     });
   };
 
-  const emitEdgeOrChildPanel = (frame, parentId, parentName, edgeKey, edgeAtt, childNode, depth = 0) => {
+  const emitEdgeOrChildPanel = (frame, parentId, parentName, edgeKey, edgeAtt, childNode, depth = 0, clampOpts = {}) => {
     if (depth < 12 && childNode && typeof childNode === 'object' && childNode.enabled !== false) {
       const childId = childNode.id || (parentId === 'base' ? `wall_${edgeKey}` : `${parentId}_${edgeKey}`);
       const childName = childNode.name || childId.toUpperCase();
-      const geom = resolveChildPanelGeometry(childNode, frame, scope);
+      const geom = resolveChildPanelGeometry(childNode, frame, scope, clampOpts);
 
       registerPanelEntry(childId, childName, geom.poly, geom.panelFrame);
+      if (wantRigData) {
+        rawRigPanels.push({
+          id: childId,
+          name: childName,
+          parentId,
+          attachEdgeKey: edgeKey,
+          depth: depth + 1,
+          hinge: [round3(geom.seamP0[0]), round3(geom.seamP0[1]), round3(geom.seamP3[0]), round3(geom.seamP3[1])],
+          polygon: geom.poly.map(([x, y]) => [round3(x), round3(y)])
+        });
+      }
       labels.push({ x: round3(geom.centroid[0]), y: round3(geom.centroid[1]), t: childName });
 
-      if (geom.inA > 1e-4) {
+      if (Math.abs(geom.inA) > 1e-4) {
         outerElements.push(['L', [round3(geom.P0[0]), round3(geom.P0[1])]]);
+      } else if (outerElements.length > 0) {
+        const lastEl = outerElements[outerElements.length - 1];
+        const prevExit = lastEl[0] === 'C' ? lastEl[3] : lastEl[1];
+        if (prevExit && Math.hypot(frame.ax - prevExit[0], frame.ay - prevExit[1]) > 1e-4) {
+          outerElements.push(['L', [round3(frame.ax), round3(frame.ay)]]);
+        }
       }
 
       const cEdges = childNode.edges && typeof childNode.edges === 'object' ? childNode.edges : {};
       const cChildren = childNode.children && typeof childNode.children === 'object' ? childNode.children : {};
-      for (const fe of geom.freeEdges) {
+      for (let feIdx = 0; feIdx < geom.freeEdges.length; feIdx++) {
+        const fe = geom.freeEdges[feIdx];
+        const prevFe = feIdx > 0 ? geom.freeEdges[feIdx - 1] : null;
+        const nextFe = feIdx < geom.freeEdges.length - 1 ? geom.freeEdges[feIdx + 1] : null;
+        const feClampOpts = {
+          blockOverhangA: Boolean(prevFe && cChildren[prevFe.key] && cChildren[prevFe.key].enabled !== false),
+          blockOverhangB: Boolean(nextFe && cChildren[nextFe.key] && cChildren[nextFe.key].enabled !== false)
+        };
         emitEdgeOrChildPanel(
           fe.frame,
           childId,
@@ -1291,21 +1674,22 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
           fe.key,
           cEdges[fe.key] || { type: 'none' },
           cChildren[fe.key] || null,
-          depth + 1
+          depth + 1,
+          feClampOpts
         );
       }
 
-      if (geom.inB > 1e-4) {
+      if (Math.abs(geom.inB) > 1e-4) {
         outerElements.push(['L', [round3(frame.bx), round3(frame.by)]]);
       }
 
       emitControlledSeamFold(
         `seam:${parentId}:${childId}`,
         `Lipat ${parentName} | ${childName}`,
-        round3(geom.P0[0]),
-        round3(geom.P0[1]),
-        round3(geom.P3[0]),
-        round3(geom.P3[1])
+        round3(geom.seamP0[0]),
+        round3(geom.seamP0[1]),
+        round3(geom.seamP3[0]),
+        round3(geom.seamP3[1])
       );
       return;
     }
@@ -1316,24 +1700,42 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
     folds.push(...res.folds);
     cuts.push(...res.cuts);
     recordEdgeHit(parentId, parentName, edgeKey, frame, att);
+    if (wantRigData && att && att.type && att.type !== 'none') {
+      const poly = flattenElementsToPoly(frame.ax, frame.ay, res.elements, frame.bx, frame.by);
+      if (poly.length >= 3) {
+        const effAtt = resolveEdgeAttachment(att, { ...scope, edgeLen: Math.max(1, frame.len) }).att || att;
+        rawRigFlaps.push({
+          id: `flap:${parentId}:${edgeKey}`,
+          parentId,
+          edgeKey,
+          label: `${parentName} · ${edgeKey.toUpperCase()}`,
+          type: effAtt.type || att.type,
+          hasCrease: effAtt.hasCrease !== false && res.folds.length > 0,
+          foldCount: res.folds.length,
+          hinge: [round3(frame.ax), round3(frame.ay), round3(frame.bx), round3(frame.by)],
+          polygon: poly
+        });
+      }
+    }
   };
 
   const edgeEntryPt = (frame, edgeAtt) => {
+    const lScope = { ...scope, edgeLen: Math.max(1, frame.len) };
+    const effAtt = resolveEdgeAttachment(edgeAtt, lScope).att;
     if (
-      edgeAtt &&
-      edgeAtt.type === 'custom' &&
-      (edgeAtt.startD !== undefined ||
-        edgeAtt.endD !== undefined ||
-        edgeAtt.startS !== undefined ||
-        edgeAtt.endS !== undefined)
+      effAtt &&
+      effAtt.type === 'custom' &&
+      (effAtt.startD !== undefined ||
+        effAtt.endD !== undefined ||
+        effAtt.startS !== undefined ||
+        effAtt.endS !== undefined)
     ) {
-      const lScope = { ...scope, edgeLen: Math.max(1, frame.len) };
-      const sD = evalRule(edgeAtt.startD ?? 0, lScope, 0);
-      const eD = edgeAtt.mirror ? sD : evalRule(edgeAtt.endD ?? 0, lScope, 0);
-      const sS = edgeAtt.startS !== undefined ? evalRule(edgeAtt.startS, lScope, 0) : 0;
-      const eS = edgeAtt.mirror
+      const sD = evalRule(effAtt.startD ?? 0, lScope, 0);
+      const eD = effAtt.mirror ? sD : evalRule(effAtt.endD ?? 0, lScope, 0);
+      const sS = effAtt.startS !== undefined ? evalRule(effAtt.startS, lScope, 0) : 0;
+      const eS = effAtt.mirror
         ? frame.len - sS
-        : (edgeAtt.endS !== undefined ? evalRule(edgeAtt.endS, lScope, frame.len) : frame.len);
+        : (effAtt.endS !== undefined ? evalRule(effAtt.endS, lScope, frame.len) : frame.len);
       return edgeFramePointToXY(frame, frame.reverseS ? eS : sS, frame.reverseS ? eD : sD);
     }
     return [round3(frame.ax), round3(frame.ay)];
@@ -1381,8 +1783,41 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
       let localTR;
       let localBL;
       let localBR;
+      let localTopVerts = [];
+      let localBotVerts = [];
 
-      if (shape === 'triangle') {
+      if (shape === 'hexagon') {
+        const availH = Math.max(4, pH - topIn - botIn);
+        const maxCh = availH * 0.45;
+        const ch = clamp(evalRule(p.chamferRule ?? 0.25 * availH, { ...scope, baseLen: wBot }, availH * 0.25), Math.min(2, maxCh), maxCh);
+        const apexShift = evalRule(p.apexOffsetRule ?? 0, { ...scope, baseLen: wBot }, 0);
+        const apexTop = [clamp(wBot / 2 + apexShift, 1, wBot - 1), topIn];
+        const apexBot = [clamp(wBot / 2 + apexShift, 1, wBot - 1), pH - botIn];
+        localTL = [0, topIn + ch];
+        localTR = [wBot, topIn + ch];
+        localBR = [wBot, pH - botIn - ch];
+        localBL = [0, pH - botIn - ch];
+        baseTL = [0, 0];
+        baseTR = [wBot, 0];
+        localTopVerts = [localTL, apexTop, localTR];
+        localBotVerts = [localBR, apexBot, localBL];
+      } else if (shape === 'octagon') {
+        const availH = Math.max(4, pH - topIn - botIn);
+        const maxCh = Math.min(wBot * 0.42, availH * 0.45);
+        const ch = clamp(evalRule(p.chamferRule ?? 0.2 * Math.min(wBot, availH), { ...scope, baseLen: wBot }, Math.min(wBot, availH) * 0.2), Math.min(2, maxCh), maxCh);
+        localTL = [0, topIn + ch];
+        localTR = [wBot, topIn + ch];
+        localBR = [wBot, pH - botIn - ch];
+        localBL = [0, pH - botIn - ch];
+        const TL_t = [ch, topIn];
+        const TR_t = [wBot - ch, topIn];
+        const BR_b = [wBot - ch, pH - botIn];
+        const BL_b = [ch, pH - botIn];
+        baseTL = [0, 0];
+        baseTR = [wBot, 0];
+        localTopVerts = [localTL, TL_t, TR_t, localTR];
+        localBotVerts = [localBR, BR_b, BL_b, localBL];
+      } else if (shape === 'triangle') {
         const apexShift = evalRule(p.apexOffsetRule ?? 0, { ...scope, baseLen: wBot }, 0);
         const apex = [wBot / 2 + apexShift, topIn];
         baseTL = apex;
@@ -1391,6 +1826,8 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
         localTR = apex;
         localBL = [0, pH - botIn];
         localBR = [wBot, pH - botIn];
+        localTopVerts = [apex];
+        localBotVerts = [localBR, localBL];
       } else {
         let flareL = 0;
         let flareR = 0;
@@ -1423,6 +1860,8 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
         localTL = lerpPt(baseBL, baseTL, tTop);
         localBR = lerpPt(baseBR, baseTR, tBot);
         localTR = lerpPt(baseBR, baseTR, tTop);
+        localTopVerts = [localTL, localTR];
+        localBotVerts = [localBR, localBL];
       }
 
       const seamInStart = baseBL;
@@ -1453,13 +1892,23 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
         return [tx + dx * cosR - dy * sinR, ty + dx * sinR + dy * cosR];
       };
 
-      const TL = xform(localTL);
-      const TR = xform(localTR);
-      const BR = xform(localBR);
-      const BL = xform(localBL);
+      const topVerts = localTopVerts.map(xform);
+      const botVerts = localBotVerts.map(xform);
+      const TL = topVerts[0];
+      const TR = topVerts[topVerts.length - 1];
+      const BR = botVerts[0];
+      const BL = botVerts[botVerts.length - 1];
       const gSeamOutStart = xform(seamOutStart);
       const gSeamOutEnd = xform(seamOutEnd);
-      const poly = shape === 'triangle' ? [TL, BR, BL] : [TL, TR, BR, BL];
+      const poly = [...topVerts, ...botVerts];
+      const topKeys = shape === 'hexagon'
+        ? ['top_l', 'top_r']
+        : (shape === 'octagon' ? ['top_l', 'top', 'top_r'] : (shape === 'triangle' ? [] : ['top']));
+      const botKeys = shape === 'hexagon'
+        ? ['bot_r', 'bot_l']
+        : (shape === 'octagon' ? ['bot_r', 'bottom', 'bot_l'] : ['bottom']);
+      const topSegs = topKeys.map((k, idx) => ({ key: k, a: topVerts[idx], b: topVerts[idx + 1] }));
+      const botSegs = botKeys.map((k, idx) => ({ key: k, a: botVerts[idx], b: botVerts[idx + 1] }));
       const u = [cosR, sinR];
       const v = [-sinR, cosR];
       const origin = shape === 'rect'
@@ -1477,6 +1926,8 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
         TR,
         BR,
         BL,
+        topSegs,
+        botSegs,
         seamOutStart: gSeamOutStart,
         seamOutEnd: gSeamOutEnd,
         edges: p.edges || {},
@@ -1492,6 +1943,19 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
         h: localBounds.maxY - localBounds.minY,
         localBounds
       });
+      if (wantRigData) {
+        rawRigPanels.push({
+          id: pid,
+          name: pName,
+          parentId: null,
+          attachEdgeKey: null,
+          depth: 0,
+          isStrip: true,
+          stripIndex: i,
+          hinge: null,
+          polygon: poly.map(([x, y]) => [round3(x), round3(y)])
+        });
+      }
       labels.push({ x: round3(origin[0]), y: round3(origin[1]), t: pName });
 
       if (Math.abs(rot) < 1e-5 && shape === 'rect') {
@@ -1530,18 +1994,26 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
     startPt = [round3(resolved[0].TL[0]), round3(resolved[0].TL[1])];
 
     // Top edges left -> right
+    let startedTop = false;
     for (let i = 0; i < resolved.length; i++) {
       const r = resolved[i];
-      if (r.shape !== 'triangle' && Math.hypot(r.TR[0] - r.TL[0], r.TR[1] - r.TR[1] + r.TR[1] - r.TL[1]) > 0.2) {
-        const topFrame = makeEdgeFrame(r.TL[0], r.TL[1], r.TR[0], r.TR[1], { reverseS: false });
-        if (i === 0) {
-          startPt = edgeEntryPt(topFrame, r.edges.top);
-        } else {
-          connectToEdgeEntry(topFrame, r.edges.top);
+      if (r.topSegs.length > 0) {
+        for (let sIdx = 0; sIdx < r.topSegs.length; sIdx++) {
+          const seg = r.topSegs[sIdx];
+          if (Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]) <= 0.2) continue;
+          const topFrame = makeEdgeFrame(seg.a[0], seg.a[1], seg.b[0], seg.b[1], { reverseS: false });
+          const att = r.edges[seg.key];
+          if (!startedTop) {
+            startPt = edgeEntryPt(topFrame, att);
+            startedTop = true;
+          } else {
+            connectToEdgeEntry(topFrame, att);
+          }
+          emitEdgeOrChildPanel(topFrame, r.id, r.name, seg.key, att, r.children?.[seg.key], 0);
         }
-        emitEdgeOrChildPanel(topFrame, r.id, r.name, 'top', r.edges.top, r.children?.top, 0);
       } else if (i > 0 && Math.hypot(r.TL[0] - resolved[i - 1].TR[0], r.TL[1] - resolved[i - 1].TR[1]) > 1e-4) {
         outerElements.push(['L', [round3(r.TL[0]), round3(r.TL[1])]]);
+        startedTop = true;
       }
     }
 
@@ -1556,9 +2028,13 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
     // Bottom edges right -> left
     for (let i = resolved.length - 1; i >= 0; i--) {
       const r = resolved[i];
-      const botFrame = makeEdgeFrame(r.BR[0], r.BR[1], r.BL[0], r.BL[1], { reverseS: true });
-      connectToEdgeEntry(botFrame, r.edges.bottom);
-      emitEdgeOrChildPanel(botFrame, r.id, r.name, 'bottom', r.edges.bottom, r.children?.bottom, 0);
+      for (const seg of r.botSegs) {
+        if (Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1]) <= 0.2) continue;
+        const botFrame = makeEdgeFrame(seg.a[0], seg.a[1], seg.b[0], seg.b[1], { reverseS: true });
+        const att = r.edges[seg.key];
+        connectToEdgeEntry(botFrame, att);
+        emitEdgeOrChildPanel(botFrame, r.id, r.name, seg.key, att, r.children?.[seg.key], 0);
+      }
     }
 
     // Far-left outer edge
@@ -1599,6 +2075,17 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
     const baseRes = resolveBasePolygon(baseCfg, scope);
 
     registerPanelEntry('base', baseName, baseRes.vertices, baseRes.panelFrame);
+    if (wantRigData) {
+      rawRigPanels.push({
+        id: 'base',
+        name: baseName,
+        parentId: null,
+        attachEdgeKey: null,
+        depth: 0,
+        hinge: null,
+        polygon: baseRes.vertices.map(([x, y]) => [round3(x), round3(y)])
+      });
+    }
     labels.push({ x: round3(baseRes.centroid[0]), y: round3(baseRes.centroid[1]), t: baseName });
 
     const baseBBox = computePolyBBox(baseRes.vertices);
@@ -1616,7 +2103,11 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
 
     for (let i = 0; i < baseRes.edges.length; i++) {
       const edgeSpec = baseRes.edges[i];
+      const prevEdge = baseRes.edges[(i - 1 + baseRes.edges.length) % baseRes.edges.length];
+      const nextEdge = baseRes.edges[(i + 1) % baseRes.edges.length];
       const wallChild = walls[edgeSpec.key] || baseCfg.children?.[edgeSpec.key] || null;
+      const prevWall = walls[prevEdge.key] || baseCfg.children?.[prevEdge.key] || null;
+      const nextWall = walls[nextEdge.key] || baseCfg.children?.[nextEdge.key] || null;
       const baseAtt = baseCfg.edges?.[edgeSpec.key] || { type: 'none' };
       if (!wallChild || wallChild.enabled === false) {
         if (i === 0) {
@@ -1625,7 +2116,10 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
           connectToEdgeEntry(edgeSpec.frame, baseAtt);
         }
       }
-      emitEdgeOrChildPanel(edgeSpec.frame, 'base', baseName, edgeSpec.key, baseAtt, wallChild, 0);
+      emitEdgeOrChildPanel(edgeSpec.frame, 'base', baseName, edgeSpec.key, baseAtt, wallChild, 0, {
+        blockOverhangA: Boolean(prevWall && prevWall.enabled !== false),
+        blockOverhangB: Boolean(nextWall && nextWall.enabled !== false)
+      });
     }
   }
 
@@ -1686,7 +2180,61 @@ export function evaluateBlueprint(blueprint = {}, values = {}, options = {}) {
         y1: round3(sf.y1 - oy),
         x2: round3(sf.x2 - ox),
         y2: round3(sf.y2 - oy)
+      })),
+      cutouts: (cutoutGeom.hitCutouts || []).map(hc => ({
+        ...hc,
+        cmds: hc.cmds.map(cmd => {
+          if (!Array.isArray(cmd) || cmd.length === 0) return cmd;
+          if (cmd[0] === 'Z' || cmd[0] === 'z') return ['Z'];
+          const shifted = [cmd[0]];
+          for (let i = 1; i + 1 < cmd.length; i += 2) {
+            shifted.push(round3(cmd[i] - ox), round3(cmd[i + 1] - oy));
+          }
+          return shifted;
+        })
       }))
+    };
+  }
+
+  if (wantRigData) {
+    const shiftPt = ([px, py]) => [round3(px - ox), round3(py - oy)];
+    const shiftHinge = (h) => h ? [round3(h[0] - ox), round3(h[1] - oy), round3(h[2] - ox), round3(h[3] - oy)] : null;
+    const rawRigSlits = [];
+    for (const hc of (cutoutGeom.hitCutouts || [])) {
+      if (!hc || hc.mode === 'fold' || !Array.isArray(hc.cmds) || hc.cmds.length < 2) continue;
+      if (hc.cmds[0]?.[0] === 'M' && hc.cmds[1]?.[0] === 'L' && hc.cmds.length === 2) {
+        rawRigSlits.push({
+          id: hc.id,
+          panelId: hc.panelId,
+          label: hc.label || hc.id,
+          x1: round3(hc.cmds[0][1] - ox),
+          y1: round3(hc.cmds[0][2] - oy),
+          x2: round3(hc.cmds[1][1] - ox),
+          y2: round3(hc.cmds[1][2] - oy)
+        });
+      }
+    }
+    centered.rigData = {
+      topology,
+      scope,
+      panels: rawRigPanels.map(p => ({
+        ...p,
+        hinge: shiftHinge(p.hinge),
+        polygon: p.polygon.map(shiftPt)
+      })),
+      flaps: rawRigFlaps.map(f => ({
+        ...f,
+        hinge: shiftHinge(f.hinge),
+        polygon: f.polygon.map(shiftPt)
+      })),
+      seams: rawHitSeamFolds.map(sf => ({
+        ...sf,
+        x1: round3(sf.x1 - ox),
+        y1: round3(sf.y1 - oy),
+        x2: round3(sf.x2 - ox),
+        y2: round3(sf.y2 - oy)
+      })),
+      slits: rawRigSlits
     };
   }
 
@@ -2538,5 +3086,228 @@ export function createStarterBlueprint(templateId = 'rte_carton') {
         message: 'Lebar (W) di bawah 20 mm cukup sempit terhadap kedalaman lidah kuncian.'
       }
     ]
+  };
+}
+
+function ruleToExpr(rule, fallback = 0) {
+  if (typeof rule === 'number' && Number.isFinite(rule)) return String(rule);
+  if (typeof rule === 'string') return rule.trim() || String(fallback);
+  if (rule && typeof rule === 'object') {
+    if (rule.mode === 'fixed') return String(Number(rule.value ?? fallback) || 0);
+    if (rule.mode === 'formula') {
+      let expr = String(rule.expr ?? fallback).trim() || String(fallback);
+      const minE = String(rule.minExpr ?? '').trim();
+      const maxE = String(rule.maxExpr ?? '').trim();
+      if (minE) expr = `max(${minE}, ${expr})`;
+      if (maxE) expr = `min(${maxE}, ${expr})`;
+      return expr;
+    }
+  }
+  return String(fallback);
+}
+
+/**
+ * Convert an edge extraFold preset (`hook_tab`, `lock_slot`, `u_cut`) into an editable custom `path`.
+ */
+export function convertExtraFoldPresetToPath(ef = {}) {
+  const kind = ef.kind;
+  const base = {
+    kind: 'path',
+    layer: ef.layer || 'cut',
+    mirror: Boolean(ef.mirror),
+    close: false,
+    ...(ef.enabledWhen ? { enabledWhen: ef.enabledWhen } : {})
+  };
+
+  if (kind === 'hook_tab') {
+    const outDir = ef.pointDir === 'out' ? 'out' : 'in';
+    const retDir = outDir === 'out' ? 'in' : 'out';
+    const wE = ruleToExpr(ef.widthRule, 20);
+    const dE = ruleToExpr(ef.depthRule, 22);
+    const bE = ruleToExpr(ef.bevelRule, 2);
+    const rRule = normalizeRule(ef.radiusRule ?? 7.5);
+    const bevVal = Number(bE);
+    const segments = Number.isFinite(bevVal) && bevVal <= 0.05
+      ? [
+          { kind: 'dir', dir: outDir, length: normalizeRule(ef.depthRule ?? 22), radius: rRule },
+          { kind: 'dir', dir: 'forward', length: normalizeRule(ef.widthRule ?? 20), radius: rRule },
+          { kind: 'dir', dir: retDir, length: normalizeRule(ef.depthRule ?? 22), radius: { mode: 'fixed', value: 0 } }
+        ]
+      : [
+          {
+            kind: 'delta',
+            ds: normalizeRule(ef.bevelRule ?? 2),
+            dd: outDir === 'out' ? normalizeRule(ef.bevelRule ?? 2) : normalizeRule(`-(${bE})`),
+            radius: { mode: 'fixed', value: 0 }
+          },
+          { kind: 'dir', dir: outDir, length: normalizeRule(`max(0.5, (${dE}) - (${bE}))`), radius: rRule },
+          { kind: 'dir', dir: 'forward', length: normalizeRule(`max(1, (${wE}) - 2 * (${bE}))`), radius: rRule },
+          { kind: 'dir', dir: retDir, length: normalizeRule(`max(0.5, (${dE}) - (${bE}))`), radius: { mode: 'fixed', value: 0 } },
+          {
+            kind: 'delta',
+            ds: normalizeRule(ef.bevelRule ?? 2),
+            dd: outDir === 'out' ? normalizeRule(`-(${bE})`) : normalizeRule(ef.bevelRule ?? 2),
+            radius: { mode: 'fixed', value: 0 }
+          }
+        ];
+    return {
+      ...base,
+      startSRule: normalizeRule(ef.sRule ?? 15),
+      startDRule: normalizeRule(ef.dRule ?? 30),
+      segments
+    };
+  }
+
+  if (kind === 'lock_slot') {
+    const isFwd = ef.bulgeDir === 'forward';
+    const spE = ruleToExpr(ef.spanRule, 25);
+    const depE = ruleToExpr(ef.depthRule, 3);
+    const bevE = ruleToExpr(ef.bevelRule, 3);
+    const rRule = normalizeRule(ef.radiusRule ?? 2);
+    return {
+      ...base,
+      startSRule: normalizeRule(ef.sRule ?? 18),
+      startDRule: normalizeRule(ef.dRule ?? 15),
+      segments: [
+        {
+          kind: 'delta',
+          ds: normalizeRule(isFwd ? depE : `-(${depE})`),
+          dd: normalizeRule(ef.bevelRule ?? 3),
+          radius: rRule
+        },
+        {
+          kind: 'dir',
+          dir: 'out',
+          length: normalizeRule(`max(0.5, (${spE}) - 2 * (${bevE}))`),
+          radius: rRule
+        },
+        {
+          kind: 'delta',
+          ds: normalizeRule(isFwd ? `-(${depE})` : depE),
+          dd: normalizeRule(ef.bevelRule ?? 3),
+          radius: { mode: 'fixed', value: 0 }
+        }
+      ]
+    };
+  }
+
+  if (kind === 'u_cut') {
+    const outDir = ef.pointDir === 'out' ? 'out' : 'in';
+    const retDir = outDir === 'out' ? 'in' : 'out';
+    const sE = ruleToExpr(ef.sRule, '0.5 * edgeLen');
+    const wE = ruleToExpr(ef.widthRule, 22);
+    const rRule = normalizeRule(ef.radiusRule ?? 11);
+    return {
+      ...base,
+      startSRule: normalizeRule(`(${sE}) - 0.5 * (${wE})`),
+      startDRule: normalizeRule(ef.dRule ?? 20),
+      segments: [
+        { kind: 'dir', dir: outDir, length: normalizeRule(ef.depthRule ?? 14), radius: rRule },
+        { kind: 'dir', dir: 'forward', length: normalizeRule(ef.widthRule ?? 22), radius: rRule },
+        { kind: 'dir', dir: retDir, length: normalizeRule(ef.depthRule ?? 14), radius: { mode: 'fixed', value: 0 } }
+      ]
+    };
+  }
+
+  return ef;
+}
+
+/**
+ * Convert a panel cutout preset (`hook_tab`, `lock_slot`, `u_cut`) into an editable custom `path`.
+ */
+export function convertCutoutPresetToPath(item = {}) {
+  const shape = item.shape;
+  const orient = item.orient || (shape === 'lock_slot' ? 'left' : 'down');
+  const mapDelta = (dAlongExpr, dDepthExpr, radiusRule) => {
+    let dsExpr = '0';
+    let ddExpr = '0';
+    if (orient === 'down') {
+      dsExpr = dAlongExpr;
+      ddExpr = dDepthExpr;
+    } else if (orient === 'up') {
+      dsExpr = dAlongExpr;
+      ddExpr = `-(${dDepthExpr})`;
+    } else if (orient === 'right') {
+      dsExpr = dDepthExpr;
+      ddExpr = dAlongExpr;
+    } else {
+      dsExpr = `-(${dDepthExpr})`;
+      ddExpr = dAlongExpr;
+    }
+    return {
+      kind: 'delta',
+      ds: normalizeRule(dsExpr),
+      dd: normalizeRule(ddExpr),
+      radius: radiusRule
+    };
+  };
+
+  let segments = null;
+  let offsetXRule = item.offsetXRule ?? 0;
+  let offsetYRule = item.offsetYRule ?? 0;
+
+  if (shape === 'hook_tab') {
+    const wE = ruleToExpr(item.widthRule, 20);
+    const dE = ruleToExpr(item.depthRule, 22);
+    const bE = ruleToExpr(item.bevelRule, 2);
+    const rRule = normalizeRule(item.radiusRule ?? 7.5);
+    const bevVal = Number(bE);
+    segments = Number.isFinite(bevVal) && bevVal <= 0.05
+      ? [
+          mapDelta('0', dE, rRule),
+          mapDelta(wE, '0', rRule),
+          mapDelta('0', `-(${dE})`, { mode: 'fixed', value: 0 })
+        ]
+      : [
+          mapDelta(bE, bE, { mode: 'fixed', value: 0 }),
+          mapDelta('0', `max(0.5, (${dE}) - (${bE}))`, rRule),
+          mapDelta(`max(1, (${wE}) - 2 * (${bE}))`, '0', rRule),
+          mapDelta('0', `-(max(0.5, (${dE}) - (${bE})))`, { mode: 'fixed', value: 0 }),
+          mapDelta(bE, `-(${bE})`, { mode: 'fixed', value: 0 })
+        ];
+  } else if (shape === 'lock_slot') {
+    const spE = ruleToExpr(item.spanRule, 25);
+    const depE = ruleToExpr(item.depthRule, 3);
+    const bevE = ruleToExpr(item.bevelRule, 3);
+    const rRule = normalizeRule(item.radiusRule ?? 2);
+    segments = [
+      mapDelta(bevE, depE, rRule),
+      mapDelta(`max(0.5, (${spE}) - 2 * (${bevE}))`, '0', rRule),
+      mapDelta(bevE, `-(${depE})`, { mode: 'fixed', value: 0 })
+    ];
+  } else if (shape === 'u_cut') {
+    const wE = ruleToExpr(item.widthRule, 22);
+    const dE = ruleToExpr(item.depthRule, 14);
+    const rRule = normalizeRule(item.radiusRule ?? 11);
+    const oxE = ruleToExpr(offsetXRule, 0);
+    const oyE = ruleToExpr(offsetYRule, 0);
+    if (orient === 'down' || orient === 'up') {
+      offsetXRule = normalizeRule(`(${oxE}) - 0.5 * (${wE})`);
+    } else {
+      offsetYRule = normalizeRule(`(${oyE}) - 0.5 * (${wE})`);
+    }
+    segments = [
+      mapDelta('0', dE, rRule),
+      mapDelta(wE, '0', rRule),
+      mapDelta('0', `-(${dE})`, { mode: 'fixed', value: 0 })
+    ];
+  }
+
+  if (!segments) return item;
+  return {
+    id: item.id,
+    name: item.name,
+    panelId: item.panelId,
+    shape: 'path',
+    layer: item.layer || 'cut',
+    anchorX: item.anchorX || 'center',
+    offsetXRule: normalizeRule(offsetXRule),
+    anchorY: item.anchorY || 'center',
+    offsetYRule: normalizeRule(offsetYRule),
+    close: false,
+    mirrorX: Boolean(item.mirrorX),
+    startRadiusRule: { mode: 'fixed', value: 0 },
+    segments,
+    ...(item.enabledWhen ? { enabledWhen: item.enabledWhen } : {})
   };
 }

@@ -285,6 +285,25 @@ export function createCartonAssembly(THREE, rig, options = {}) {
     const edgeLines = new THREE.LineSegments(edgesGeom, edgeMaterial);
     contentGroup.add(edgeLines);
 
+    // Optional open cut-slit lines etched cleanly on both outer & inner faces
+    if (Array.isArray(node.slits) && node.slits.length > 0) {
+      const slitPositions = [];
+      const zInner = 0.08;
+      const zOuter = -panelDepth - 0.08;
+      for (const s of node.slits) {
+        if (!Array.isArray(s) || s.length < 4) continue;
+        slitPositions.push(s[0], s[1], zInner, s[2], s[3], zInner);
+        slitPositions.push(s[0], s[1], zOuter, s[2], s[3], zOuter);
+      }
+      if (slitPositions.length > 0) {
+        const slitGeom = new THREE.BufferGeometry();
+        slitGeom.setAttribute('position', new THREE.Float32BufferAttribute(slitPositions, 3));
+        disposables.push(slitGeom);
+        const slitLines = new THREE.LineSegments(slitGeom, edgeMaterial);
+        contentGroup.add(slitLines);
+      }
+    }
+
     pivotGroup.add(contentGroup);
     parentContentGroup.add(pivotGroup);
 

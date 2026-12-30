@@ -65,7 +65,7 @@ export function initDraftingCrosshair() {
     const cx = px + 10 + 78 > window.innerWidth ? px - 82 : px + 10;
     const cy = py + 10 + 20 > window.innerHeight ? py - 24 : py + 10;
     coord.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
-    coord.textContent = `${String(Math.round(px)).padStart(3, '0')} Ã— ${String(Math.round(py)).padStart(3, '0')}`;
+    coord.textContent = `${String(Math.round(px)).padStart(3, '0')} × ${String(Math.round(py)).padStart(3, '0')}`;
   };
 
   window.addEventListener('pointermove', e => {

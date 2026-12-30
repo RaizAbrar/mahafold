@@ -9,7 +9,7 @@
  *      d > 0 moves OUTWARD away from panel body; d < 0 moves INWARD into panel body.
  */
 
-import { DEG, clamp, arcCubics, round3 } from '../primitives.js';
+import { DEG, clamp, arcCubics, round3, buildPathCmds } from '../primitives.js';
 import { evalRule, evalCondition } from './expr.js';
 
 /**
@@ -22,7 +22,11 @@ export function dedupeVertices(pts, eps = 1e-4) {
   for (let i = 1; i < pts.length; i++) {
     const prev = out[out.length - 1];
     const cur = pts[i];
-    const dist = Math.hypot((cur.x ?? cur.s) - (prev.x ?? prev.s), (cur.y ?? cur.d) - (prev.y ?? prev.d));
+    const cx = cur.x ?? cur.s ?? cur.a;
+    const px = prev.x ?? prev.s ?? prev.a;
+    const cy = cur.y ?? cur.d ?? cur.b;
+    const py = prev.y ?? prev.d ?? prev.b;
+    const dist = Math.hypot(cx - px, cy - py);
     if (dist < eps && !(Array.isArray(cur.inCubics) && cur.inCubics.length > 0)) {
       prev.r = Math.max(prev.r || 0, cur.r || 0);
     } else {
@@ -30,6 +34,140 @@ export function dedupeVertices(pts, eps = 1e-4) {
     }
   }
   return out;
+}
+
+/**
+ * Convert a 2D circular arc from (a0, b0) to (a1, b1) with signed midpoint `bulge`
+ * along the chord's left normal (-db/chord, da/chord) into cubic Bézier 6-tuples.
+ * Returns null when the chord is too short or bulge is effectively zero (straight line).
+ */
+export function buildCircularArcBulgeCubics2D(a0, b0, a1, b1, bulge) {
+  const da = a1 - a0;
+  const db = b1 - b0;
+  const chord = Math.hypot(da, db);
+  if (chord < 0.2 || !Number.isFinite(bulge) || Math.abs(bulge) < 0.05) {
+    return null;
+  }
+  const h = clamp(bulge, -chord * 2.5, chord * 2.5);
+  const absH = Math.abs(h);
+  const halfC = chord / 2;
+  const R = (halfC * halfC + absH * absH) / (2 * absH);
+  const dCenter = R - absH;
+  const sign = h >= 0 ? 1 : -1;
+
+  const lnx = -db / chord;
+  const lny = da / chord;
+  const ma = (a0 + a1) / 2;
+  const mb = (b0 + b1) / 2;
+  const pa = ma + h * lnx;
+  const pb = mb + h * lny;
+  const ca = ma - sign * dCenter * lnx;
+  const cb = mb - sign * dCenter * lny;
+
+  const ang0 = (Math.atan2(b0 - cb, a0 - ca) * 180) / Math.PI;
+  const ang1 = (Math.atan2(b1 - cb, a1 - ca) * 180) / Math.PI;
+  const angMid = (Math.atan2(pb - cb, pa - ca) * 180) / Math.PI;
+
+  const norm360 = deg => ((deg % 360) + 360) % 360;
+  const ccwSpan = norm360(ang1 - ang0);
+  const ccwMid = norm360(angMid - ang0);
+  const sweep = ccwMid <= ccwSpan ? ccwSpan : ccwSpan - 360;
+  const segs = Math.max(2, Math.ceil(Math.abs(sweep) / 45));
+
+  const cubics = arcCubics(ca, cb, R, ang0, ang0 + sweep, segs);
+  return cubics.map(c => [c[1][0], c[1][1], c[2][0], c[2][1], c[3][0], c[3][1]]);
+}
+
+/**
+ * Solve a multi-segment custom 2D path starting at (startA, startB).
+ * `axisBUp = true` (default) treats `'out'` as +b (edge frame `d`); `false` treats `'out'` as -b (panel Y-down).
+ */
+export function solveCustomPath2D(segments = [], startA = 0, startB = 0, scope = {}, options = {}) {
+  const axisBUp = options.axisBUp !== false;
+  const bSign = axisBUp ? 1 : -1;
+  const edgeLen = Number(options.edgeLen) || 0;
+  const startRadius = Math.max(0, Number(options.startRadius) || 0);
+
+  const authored = [{ a: startA, b: startB, r: startRadius }];
+  let curA = startA;
+  let curB = startB;
+
+  for (const seg of (Array.isArray(segments) ? segments : [])) {
+    if (!seg || typeof seg !== 'object' || seg.enabled === false) continue;
+    if (!evalCondition(seg.enabledWhen, scope)) continue;
+
+    const kind = seg.kind || 'dir';
+    const prevA = curA;
+    const prevB = curB;
+
+    if (kind === 'dir') {
+      const len = Math.max(0, evalRule(seg.length ?? 10, scope, 10));
+      const dir = seg.dir || 'out';
+      if (dir === 'out') curB += bSign * len;
+      else if (dir === 'in') curB -= bSign * len;
+      else if (dir === 'forward') curA += len;
+      else if (dir === 'back') curA -= len;
+    } else if (kind === 'angle') {
+      const rawAng = Math.abs(evalRule(seg.angle ?? 15, scope, 15));
+      const signOut = seg.dirOut === 'in' ? -1 : 1;
+      const signAlong = seg.dirAlong === 'back' ? -1 : 1;
+      const angleRef = seg.angleRef === 'crease' ? 'crease' : 'normal';
+      const driveBy = seg.driveBy === 'length' ? 'length' : 'out';
+
+      let da = 0;
+      let db = 0;
+      if (driveBy === 'length') {
+        const len = Math.max(0, evalRule(seg.length ?? 15, scope, 15));
+        const ang = clamp(rawAng, 0, 90);
+        if (angleRef === 'crease') {
+          da = signAlong * len * Math.cos(DEG(ang));
+          db = bSign * signOut * len * Math.sin(DEG(ang));
+        } else {
+          da = signAlong * len * Math.sin(DEG(ang));
+          db = bSign * signOut * len * Math.cos(DEG(ang));
+        }
+      } else {
+        const span = Math.max(0, evalRule(seg.span ?? seg.length ?? 15, scope, 15));
+        db = bSign * signOut * span;
+        if (angleRef === 'crease') {
+          const ang = clamp(rawAng, 1, 90);
+          da = ang >= 89.99 ? 0 : signAlong * (span / Math.tan(DEG(ang)));
+        } else {
+          const ang = clamp(rawAng, 0, 89);
+          da = signAlong * span * Math.tan(DEG(ang));
+        }
+      }
+      curA += da;
+      curB += db;
+    } else if (kind === 'delta') {
+      curA += evalRule(seg.ds ?? seg.dx ?? 0, scope, 0);
+      curB += evalRule(seg.dd ?? seg.dy ?? 0, scope, 0);
+    } else if (kind === 'anchor') {
+      if (seg.anchorRef && edgeLen > 0) {
+        const ref = seg.anchorRef;
+        let baseA = edgeLen;
+        if (ref === 'start') baseA = 0;
+        else if (ref === 'center') baseA = 0.5 * edgeLen;
+        else if (ref === 'ratio') baseA = clamp(Number(seg.ratio ?? 0.5), 0, 1) * edgeLen;
+        curA = baseA + evalRule(seg.offsetS ?? 0, scope, 0);
+        curB = evalRule(seg.targetD ?? 0, scope, 0);
+      } else {
+        if (seg.s !== undefined || seg.x !== undefined) {
+          curA = evalRule(seg.s ?? seg.x, scope, curA);
+        }
+        if (seg.d !== undefined || seg.y !== undefined) {
+          curB = evalRule(seg.d ?? seg.y, scope, curB);
+        }
+      }
+    }
+
+    const rad = Math.max(0, evalRule(seg.radius ?? 0, scope, 0));
+    const bulge = evalRule(seg.bulge ?? seg.bulgeRule ?? 0, scope, 0);
+    const inCubics = buildCircularArcBulgeCubics2D(prevA, prevB, curA, curB, bulge);
+    authored.push(inCubics ? { a: curA, b: curB, r: rad, inCubics } : { a: curA, b: curB, r: rad });
+  }
+
+  return dedupeVertices(authored);
 }
 
 /**
@@ -101,6 +239,7 @@ function reverseCubicChainSD(prevPt, cubics, endR = 0) {
 export function solveCustomFlapSD(flapDef = {}, edgeLen = 100, scope = {}) {
   const safeEdge = Math.max(1, Number(edgeLen) || 1);
   const localScope = { ...scope, edgeLen: safeEdge };
+  const isOriginEnd = flapDef.origin === 'end';
   const isMirror = Boolean(flapDef.mirror);
 
   const maxInset = safeEdge * 0.48;
@@ -367,6 +506,30 @@ export function solveCustomFlapSD(flapDef = {}, edgeLen = 100, scope = {}) {
     full = dedupeVertices(full);
   }
 
+  // When authored from B -> A (`origin: 'end'`), mirror & reverse back into CW A -> B order
+  if (isOriginEnd && full.length > 0) {
+    const revOut = [];
+    for (let i = full.length - 1; i >= 0; i--) {
+      const p = full[i];
+      let revCubics = null;
+      if (i < full.length - 1 && Array.isArray(full[i + 1].inCubics) && full[i + 1].inCubics.length > 0) {
+        const rev = reverseCubicChainSD(p, full[i + 1].inCubics, p.r || 0);
+        revCubics = rev.inCubics.map(c => [
+          round3(safeEdge - c[0]), round3(c[1]),
+          round3(safeEdge - c[2]), round3(c[3]),
+          round3(safeEdge - c[4]), round3(c[5])
+        ]);
+      }
+      revOut.push({
+        s: round3(safeEdge - p.s),
+        d: p.d,
+        r: p.r || 0,
+        ...(revCubics ? { inCubics: revCubics } : {})
+      });
+    }
+    full = dedupeVertices(revOut);
+  }
+
   // Pin exact crease start/end radii to 0 at extreme endpoints (0,0) and (edgeLen,0)
   if (full.length > 0 && Math.hypot(full[0].s, full[0].d) < 1e-4) {
     full[0].r = 0;
@@ -611,4 +774,37 @@ export function filletPolylineToElements(rawPts) {
 export function buildEdgeElementsFromSD(side, rect, ptsSD) {
   const ptsXYR = mapEdgeSDToClockwiseXY(side, rect, ptsSD);
   return filletPolylineToElements(ptsXYR);
+}
+
+/**
+ * Convert ordered XY(R + optional inCubics) vertices into SVG path commands,
+ * supporting corner filleting at start/end vertices when `close` is true.
+ */
+export function buildFilletedPathCmds(rawXyPts, close = false) {
+  const xyPts = dedupeVertices(rawXyPts);
+  if (xyPts.length < 2) return [];
+  if (close && xyPts.length >= 3) {
+    const first = xyPts[0];
+    const last = xyPts[xyPts.length - 1];
+    const closedAlready = Math.hypot(last.x - first.x, last.y - first.y) < 1e-4;
+    const needsStartCornerFillet = !closedAlready &&
+      ((first.r || 0) > 1e-4 || (last.r || 0) > 1e-4) &&
+      !first.inCubics &&
+      !xyPts[1].inCubics;
+    if (needsStartCornerFillet) {
+      const mid0 = {
+        x: round3((first.x + xyPts[1].x) / 2),
+        y: round3((first.y + xyPts[1].y) / 2),
+        r: 0
+      };
+      const loopPts = [mid0, ...xyPts.slice(1), { ...first }, mid0];
+      const els = filletPolylineToElements(loopPts);
+      return buildPathCmds([mid0.x, mid0.y], els, { close: true });
+    }
+    const loopPts = closedAlready ? xyPts : [...xyPts, { x: first.x, y: first.y, r: 0 }];
+    const els = filletPolylineToElements(loopPts);
+    return buildPathCmds([first.x, first.y], els, { close: true });
+  }
+  const els = filletPolylineToElements(xyPts);
+  return buildPathCmds([xyPts[0].x, xyPts[0].y], els, { close: Boolean(close) });
 }

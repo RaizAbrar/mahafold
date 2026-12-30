@@ -1,10 +1,12 @@
 /**
- * MAHAFOLD Phase 1 Parametric 3D Fold Rigs (5 Core Cartons & Trays):
+ * Phase 1 Parametric 3D Fold Rigs (7 Core Cartons & Trays):
  *  1. sleeve          — Sleeve
- *  2. rtebox          — RTE Box (ECMA A20 Reverse Tuck End)
- *  3. mailerbox       — Mailer Box (FEFCO 0427 Roll End Front Tuck)
- *  4. traydoublewall  — Tray Double Wall (Simplex Webbed Corner)
- *  5. trayhollowwall  — Tray Hollow Wall (Glue-less Rim Frame Tray)
+ *  2. snack           — Snack Box (with circular vent holes)
+ *  3. rtebox          — RTE Box (ECMA A20 Reverse Tuck End)
+ *  4. mailerbox       — Mailer Box (FEFCO 0427 Roll End Front Tuck)
+ *  5. boxsoft         — Box Soft (Roll End Tray w/ Spine Ledges)
+ *  6. traydoublewall  — Tray Double Wall (Simplex Webbed Corner)
+ *  7. trayhollowwall  — Tray Hollow Wall (Glue-less Rim Frame Tray)
  *
  * All coordinates are authored in a flat unfolded 2D sheet frame (mm).
  */
@@ -147,7 +149,203 @@ export function buildSleeveRig(v, caliper = 0.45) {
   };
 }
 
-// 2. RTE BOX (Reverse Tuck End — ECMA A20)
+// 2. SNACK BOX
+export function buildSnackRig(v) {
+  const L = Math.max(10, Number(v.L) || 120);
+  const W = Math.max(10, Number(v.W) || 150);
+  const H = Math.max(10, Number(v.H) || 60);
+  const vent = Math.max(0, Number(v.vent ?? 15));
+
+  const F_main = H;
+  const F_dust = Math.min(L * 0.48, L / 2);
+  const gw = Math.min(CONFIG.GLUE_SNACK, Math.max(8, H - 2));
+  const trap = L * 0.18;
+
+  const backHoles = [];
+  const cr = vent / 2;
+  if (cr > 0.5 && cr < Math.min(H, W / 2) * 0.48) {
+    backHoles.push(circlePoly(L + H / 2, W * 0.33, cr, 20));
+    backHoles.push(circlePoly(L + H / 2, W * 0.67, cr, 20));
+  }
+
+  const ventOverflows = vent > 0 && (vent >= H - 2 || vent * 2 >= W - 4);
+
+  return {
+    caliperDefault: 0.45,
+    checks: [
+      {
+        violated: ventOverflows,
+        panels: ['back'],
+        minProgress: 0.0,
+        message: `Vent hole diameter (${vent} mm) exceeds Back wall clearance (${H} × ${W} mm).`
+      },
+      {
+        violated: CONFIG.GLUE_SNACK > H,
+        panels: ['glue', 'front'],
+        minProgress: 0.65,
+        message: `Glue flap (${CONFIG.GLUE_SNACK} mm) exceeds Height (${H} mm).`
+      }
+    ],
+    root: {
+      id: 'bottom',
+      label: 'BOTTOM',
+      outline: rectPoly(0, 0, L, W),
+      children: [
+        {
+          id: 'bot-flap-south',
+          label: 'BOTTOM FLAP S',
+          hinge: [[0, 0], [L, 0]],
+          maxAngleDeg: 90,
+          stage: [0.35, 0.72],
+          allowTouch: ['front-dust-s', 'back-dust-s', 'top-flap-s'],
+          outline: rectPoly(0.5, -F_main, L - 0.5, 0)
+        },
+        {
+          id: 'bot-flap-north',
+          label: 'BOTTOM FLAP N',
+          hinge: [[0, W], [L, W]],
+          maxAngleDeg: 90,
+          stage: [0.35, 0.72],
+          allowTouch: ['front-dust-n', 'back-dust-n', 'top-flap-n'],
+          outline: rectPoly(0.5, W, L - 0.5, W + F_main)
+        },
+        {
+          id: 'front',
+          label: 'FRONT',
+          hinge: [[0, 0], [0, W]],
+          maxAngleDeg: 90,
+          stage: [0.0, 0.40],
+          allowTouch: ['glue', 'top'],
+          outline: rectPoly(-H, 0, 0, W),
+          children: [
+            {
+              id: 'front-dust-s',
+              label: 'FRONT DUST S',
+              hinge: [[-H, 0], [0, 0]],
+              maxAngleDeg: 90,
+              stage: [0.22, 0.58],
+              allowTouch: ['bot-flap-south', 'back-dust-s', 'top-flap-s'],
+              outline: [
+                [-H, 0],
+                [-0.5, 0],
+                [-H * 0.35, -F_dust],
+                [-H, -F_dust]
+              ]
+            },
+            {
+              id: 'front-dust-n',
+              label: 'FRONT DUST N',
+              hinge: [[-H, W], [0, W]],
+              maxAngleDeg: 90,
+              stage: [0.22, 0.58],
+              allowTouch: ['bot-flap-north', 'back-dust-n', 'top-flap-n'],
+              outline: [
+                [-H, W],
+                [-0.5, W],
+                [-H * 0.35, W + F_dust],
+                [-H, W + F_dust]
+              ]
+            }
+          ]
+        },
+        {
+          id: 'back',
+          label: 'BACK',
+          hinge: [[L, 0], [L, W]],
+          maxAngleDeg: 90,
+          stage: [0.0, 0.40],
+          holes: backHoles,
+          outline: rectPoly(L, 0, L + H, W),
+          children: [
+            {
+              id: 'back-dust-s',
+              label: 'BACK DUST S',
+              hinge: [[L, 0], [L + H, 0]],
+              maxAngleDeg: 90,
+              stage: [0.22, 0.58],
+              allowTouch: ['bot-flap-south', 'front-dust-s', 'top-flap-s'],
+              outline: [
+                [L + 0.5, 0],
+                [L + H, 0],
+                [L + H, -F_dust],
+                [L + H * 0.35, -F_dust]
+              ]
+            },
+            {
+              id: 'back-dust-n',
+              label: 'BACK DUST N',
+              hinge: [[L, W], [L + H, W]],
+              maxAngleDeg: 90,
+              stage: [0.22, 0.58],
+              allowTouch: ['bot-flap-north', 'front-dust-n', 'top-flap-n'],
+              outline: [
+                [L + 0.5, W],
+                [L + H, W],
+                [L + H, W + F_dust],
+                [L + H * 0.35, W + F_dust]
+              ]
+            },
+            {
+              id: 'top',
+              label: 'TOP LID',
+              hinge: [[L + H, 0], [L + H, W]],
+              maxAngleDeg: 90,
+              stage: [0.52, 0.90],
+              allowTouch: ['front', 'bot-flap-south', 'bot-flap-north'],
+              outline: rectPoly(L + H, 0, 2 * L + H, W),
+              children: [
+                {
+                  id: 'top-flap-s',
+                  label: 'TOP TUCK S',
+                  hinge: [[L + H, 0], [2 * L + H, 0]],
+                  maxAngleDeg: 90,
+                  stage: [0.72, 1.0],
+                  allowTouch: ['bot-flap-south', 'front-dust-s', 'back-dust-s', 'bottom'],
+                  outline: [
+                    [L + H + 0.5, 0],
+                    [2 * L + H - 0.5, 0],
+                    [2 * L + H - trap, -F_main * 0.96],
+                    [L + H + trap, -F_main * 0.96]
+                  ]
+                },
+                {
+                  id: 'top-flap-n',
+                  label: 'TOP TUCK N',
+                  hinge: [[L + H, W], [2 * L + H, W]],
+                  maxAngleDeg: 90,
+                  stage: [0.72, 1.0],
+                  allowTouch: ['bot-flap-north', 'front-dust-n', 'back-dust-n', 'bottom'],
+                  outline: [
+                    [L + H + 0.5, W],
+                    [2 * L + H - 0.5, W],
+                    [2 * L + H - trap, W + F_main * 0.96],
+                    [L + H + trap, W + F_main * 0.96]
+                  ]
+                },
+                {
+                  id: 'glue',
+                  label: 'GLUE FLAP',
+                  hinge: [[2 * L + H, 0], [2 * L + H, W]],
+                  maxAngleDeg: 90,
+                  stage: [0.65, 0.98],
+                  allowTouch: ['front', 'bottom'],
+                  outline: [
+                    [2 * L + H, 0.5],
+                    [2 * L + H + gw, 5],
+                    [2 * L + H + gw, Math.max(6, W - 5)],
+                    [2 * L + H, W - 0.5]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  };
+}
+
+// 3. RTE BOX (Reverse Tuck End — ECMA A20)
 export function buildRteRig(v) {
   const L = Math.max(30, Number(v.L) || 120);
   const W = Math.max(20, Number(v.W) || 40);
@@ -525,7 +723,41 @@ export function buildMailerRig(v, caliper = 1.5) {
   };
 }
 
-// 4. TRAY DOUBLE WALL (Simplex Webbed Corner)
+// 5. BOX SOFT (Roll End Tray with 10 mm Spine Ledges)
+export function buildBoxSoftRig(v) {
+  const L = Math.max(20, Number(v.L) || 120);
+  const W = Math.max(20, Number(v.W) || 150);
+  const H = Math.max(15, Number(v.H) || 60);
+
+  const S = 10;
+  const hRoll = Math.max(8, H - 2);
+  const tab = 10;
+  const inset = Math.min(S + 2, L * 0.2, W * 0.2);
+
+  return {
+    caliperDefault: 0.5,
+    checks: [
+      {
+        violated: W < 1.5 * H || L < 2 * S + 8,
+        panels: ['left-inner', 'right-inner', 'front-inner', 'back-inner'],
+        minProgress: 0.65,
+        message: `Roll-over walls interfere when W (${W} mm) < 1.5×H (${1.5 * H} mm) or L is too narrow.`
+      }
+    ],
+    root: {
+      id: 'base',
+      label: 'BASE',
+      outline: rectPoly(0, 0, L, W),
+      children: [
+        buildRollWallNode('front', 'FRONT', [[0, 0], [L, 0]], [0, L], 0, -1, H, S, hRoll, tab, inset),
+        buildRollWallNode('back', 'BACK', [[0, W], [L, W]], [0, L], W, +1, H, S, hRoll, tab, inset),
+        buildRollSideNode('left', 'LEFT', [[0, 0], [0, W]], [0, W], 0, -1, H, S, hRoll, tab, inset),
+        buildRollSideNode('right', 'RIGHT', [[L, 0], [L, W]], [0, W], L, +1, H, S, hRoll, tab, inset)
+      ]
+    }
+  };
+}
+
 function buildRollWallNode(prefix, label, hinge, [x0, x1], y0, dir, H, S, hRoll, tab, inset) {
   const y1 = y0 + dir * H;
   const y2 = y1 + dir * S;
@@ -624,6 +856,7 @@ function buildRollSideNode(prefix, label, hinge, [y0, y1], x0, dir, H, S, hRoll,
   };
 }
 
+// 6. TRAY DOUBLE WALL (Simplex Webbed Corner)
 export function buildTrayDoubleWallRig(v) {
   const L = Math.max(30, Number(v.L) || 270);
   const W = Math.max(30, Number(v.W) || 255);

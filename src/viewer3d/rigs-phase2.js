@@ -1,9 +1,11 @@
 /**
- * MAHAFOLD Phase 2 Parametric 3D Fold Rigs (4 Gable, Snap/Auto-Lock Bottom, & Paper Bag Models):
- *  6. ttslbbox   — TT-SLB Box (Tuck Top + 1-2-3 Snap Lock Bottom)
- *  7. ttalbbox   — TT-ALB Box (Tuck Top + Crash-Lock / Auto-Lock Bottom)
- *  8. gableslb   — Gable Snap Lock (Pitched Roof + Locking Ears + Snap-Lock Bottom)
- *  9. paperbag   — Paper Bag (V-Gusset Sides + Top Hem & Handle Holes + Block Bottom)
+ * Phase 2 Parametric 3D Fold Rigs (6 Gable, Snap/Auto-Lock Bottom, & Paper Bag Models):
+ *  8. ttslbbox   — TT-SLB Box (Tuck Top + 1-2-3 Snap Lock Bottom)
+ *  9. ttalbbox   — TT-ALB Box (Tuck Top + Crash-Lock / Auto-Lock Bottom)
+ * 10. gable      — Gable Box (Pitched Roof + Vertical Handle + 1-2-3 Bottom)
+ * 11. gableslb   — Gable Snap Lock (Pitched Roof + Locking Ears + Snap-Lock Bottom)
+ * 12. gabletray  — Gable Handle Tray (Base + 4 Walls + Dual Roof & Handle Ridge + Side Wings)
+ * 13. paperbag   — Paper Bag (V-Gusset Sides + Top Hem & Handle Holes + Block Bottom)
  */
 
 import { CONFIG } from '../state.js';
