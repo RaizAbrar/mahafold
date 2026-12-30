@@ -193,6 +193,8 @@
               <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="GABLE" data-i18n="catalog.cat.GABLE">Gable</button>
               <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CARRIER" data-i18n="catalog.cat.CARRIER">Bag &amp; Wrap</button>
               <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CUSTOM" data-i18n="catalog.cat.CUSTOM">Custom</button>
+              <button type="button" class="k-btn" id="btn-catalog-import-pkg" style="margin-left:auto;" data-i18n="pkg.importBtn">Import .mahafold.json</button>
+              <input type="file" id="inp-catalog-import-pkg" accept=".json,.mahafold.json,application/json" hidden>
             </div>
           </div>
 
@@ -686,6 +688,7 @@
         </div>
 
         <div class="topbar-group">
+          <button type="button" id="btn-mgr-import-pkg" class="k-btn" data-i18n="pkg.importBtn">Import .mahafold.json</button>
           <button type="button" id="btn-reset-sandbox" class="k-btn" data-i18n="mgr.resetSandbox">Reset Local Data</button>
           <button type="button" id="btn-restore-builtins" class="k-btn is-hidden">Restore Default Templates</button>
           <div class="k-seg" role="group" aria-label="Language Switch">
@@ -726,6 +729,7 @@
               </div>
               <div class="mgr-detail-links">
                 <button type="button" class="k-btn k-btn--ghost" id="btn-mgr-open-gen" data-i18n="mgr.openGenerator">Open in Dieline Generator</button>
+                <button type="button" class="k-btn k-btn--ghost" id="btn-mgr-export-pkg" data-i18n="pkg.exportBtn">Export .mahafold.json</button>
                 <button type="button" class="k-btn k-btn--ghost is-hidden" id="btn-mgr-edit-geom" data-i18n="mgr.editGeometry">Edit Geometry</button>
               </div>
             </div>

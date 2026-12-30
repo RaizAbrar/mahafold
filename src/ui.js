@@ -35,6 +35,7 @@ import {
 import { normalizeThemeIconSvg } from './icon-utils.js';
 import { bindHoldConfirm } from './hold-confirm.js';
 import { generateStudioDescriptorCode } from './studio/codegen.js';
+import { downloadTemplatePackage, importTemplatePackage } from './template-package.js';
 import {
   t, getLang, applyI18n, bindLangSwitchers,
   getLocalizedBoxLabel, getLocalizedBoxRole, DEFAULT_BOX_I18N
@@ -2223,6 +2224,62 @@ export function initEventListeners() {
     if (selectedMgrBoxId) {
       navigate(`#/dieline/${encodeURIComponent(selectedMgrBoxId)}`);
     }
+  });
+
+  document.getElementById('btn-mgr-export-pkg')?.addEventListener('click', () => {
+    const desc = getBox(selectedMgrBoxId);
+    if (!desc) return;
+    try {
+      const pkg = downloadTemplatePackage(desc);
+      showStatus(t('pkg.exported', { id: pkg.id }));
+    } catch (err) {
+      showStatus(err?.message || 'Failed to export template package.');
+    }
+  });
+
+  const pkgFileInput = document.getElementById('inp-catalog-import-pkg');
+  const handlePackageFileImport = async (file) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = importTemplatePackage(text);
+      if (!res.ok) {
+        showStatus(res.error || 'Failed to import template package.');
+        return;
+      }
+      renderCatalogGrid();
+      if (typeof renderMgrList === 'function') {
+        selectedMgrBoxId = res.id;
+        renderMgrList();
+      }
+      showStatus(t('pkg.imported', { label: res.label, id: res.id }));
+    } catch (err) {
+      showStatus(err?.message || 'Failed to read template file.');
+    }
+  };
+
+  document.getElementById('btn-catalog-import-pkg')?.addEventListener('click', () => {
+    if (pkgFileInput) { pkgFileInput.value = ''; pkgFileInput.click(); }
+  });
+  document.getElementById('btn-mgr-import-pkg')?.addEventListener('click', () => {
+    if (pkgFileInput) { pkgFileInput.value = ''; pkgFileInput.click(); }
+  });
+  pkgFileInput?.addEventListener('change', async () => {
+    const f = pkgFileInput.files?.[0];
+    if (f) await handlePackageFileImport(f);
+  });
+
+  const catalogViewEl = document.getElementById('view-catalog');
+  catalogViewEl?.addEventListener('dragover', e => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+    }
+  });
+  catalogViewEl?.addEventListener('drop', async e => {
+    const f = e.dataTransfer?.files?.[0];
+    if (!f || !/\.json$/i.test(f.name)) return;
+    e.preventDefault();
+    await handlePackageFileImport(f);
   });
 
   document.getElementById('btn-mgr-edit-geom')?.addEventListener('click', () => {
