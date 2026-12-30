@@ -6,6 +6,7 @@
  *   #/dieline/:id    -> { view: 'editor', boxId: '<id>' }
  *   #/manager        -> { view: 'manager', boxId: null } (alias: #/studio/catalog)
  *   #/3d-manager     -> { view: 'manager3d', boxId: null } (alias: #/studio/3d)
+ *   #/import?pkg=URL -> { view: 'import', boxId: null, pkgUrl: '<url>' }
  */
 
 const listeners = new Set();
@@ -31,8 +32,15 @@ export function parseRoute(rawHash = typeof window !== 'undefined' ? window.loca
     return { view: 'hub', boxId: null, raw: '#/' };
   }
 
-  const normalized = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+  const [pathPart, queryPart = ''] = cleaned.split('?');
+  const normalized = pathPart.startsWith('/') ? pathPart : `/${pathPart}`;
   const parts = normalized.split('/').filter(Boolean);
+
+  if (parts[0] === 'import') {
+    const params = new URLSearchParams(queryPart);
+    const pkgUrl = (params.get('pkg') || '').trim();
+    return { view: 'import', boxId: null, pkgUrl, raw: `#/import${queryPart ? `?${queryPart}` : ''}` };
+  }
 
   if (parts[0] === 'dieline') {
     if (parts.length >= 2) {

@@ -28,6 +28,8 @@
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="styles.css">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0B8E9B">
   <script type="importmap">
     {
       "imports": {
@@ -1306,9 +1308,31 @@
     </div>
   </dialog>
 
+  <!-- Remote Package Import Confirmation Dialog (#/import?pkg=...) -->
+  <dialog id="pkg-remote-import-dialog" class="dieline-dialog" aria-labelledby="pkg-remote-title">
+    <div class="dieline-dialog-inner">
+      <div class="dieline-dialog-head">
+        <span class="k-roletag" data-i18n="pkg.remoteTag">SYS / EXTERNAL PACKAGE</span>
+      </div>
+      <h3 class="dieline-dialog-title k-head" id="pkg-remote-title" data-i18n="pkg.remoteTitle">Import Template Package?</h3>
+      <p class="dieline-dialog-desc" id="pkg-remote-desc"></p>
+      <div class="dieline-dialog-actions">
+        <button type="button" class="k-btn dialog-btn" id="btn-pkg-remote-cancel" data-i18n="icon.cancel">Cancel</button>
+        <button type="button" class="k-btn k-btn--solid dialog-btn" id="btn-pkg-remote-confirm" data-i18n="pkg.remoteConfirm">Fetch &amp; Import</button>
+      </div>
+    </div>
+  </dialog>
+
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://unpkg.com/svg2pdf.js/dist/svg2pdf.umd.min.js" defer></script>
   <script type="module" src="src/main.js"></script>
+  <script>
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
+    }
+  </script>
 </body>
 
 </html>
