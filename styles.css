@@ -2944,3 +2944,41 @@ body.is-editor-view .maha-crosshair {
   background: var(--danger-bg);
   color: var(--danger);
 }
+
+/* 3D Fold Rig Manager (#/3d-manager) */
+.mgr3d-diag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--s-2);
+}
+
+.mgr3d-diag-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: var(--s-2) var(--s-3);
+  background: var(--bg);
+  border: 1px solid var(--line-soft);
+}
+
+.mgr3d-diag-box strong {
+  font: 600 13px/1.15 var(--f-mono);
+  color: var(--ink);
+}
+
+.mgr-mobile-back {
+  display: none;
+  margin-bottom: var(--s-2);
+}
+
+@media (max-width: 900px) {
+  #view-studio-3d.is-mobile-detail-open .mgr-list-pane {
+    display: none;
+  }
+  #view-studio-3d:not(.is-mobile-detail-open) .mgr-detail-pane {
+    display: none;
+  }
+  #view-studio-3d.is-mobile-detail-open .mgr-mobile-back {
+    display: inline-flex;
+  }
+}

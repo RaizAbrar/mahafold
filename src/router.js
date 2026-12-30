@@ -5,6 +5,7 @@
  *   #/dieline        -> { view: 'catalog', boxId: null }
  *   #/dieline/:id    -> { view: 'editor', boxId: '<id>' }
  *   #/manager        -> { view: 'manager', boxId: null } (alias: #/studio/catalog)
+ *   #/3d-manager     -> { view: 'manager3d', boxId: null } (alias: #/studio/3d)
  */
 
 const listeners = new Set();
@@ -44,6 +45,10 @@ export function parseRoute(rawHash = typeof window !== 'undefined' ? window.loca
       return { view: 'editor', boxId, raw: `#/dieline/${encodeURIComponent(boxId)}` };
     }
     return { view: 'catalog', boxId: null, raw: '#/dieline' };
+  }
+
+  if (parts[0] === '3d-manager' || (parts[0] === 'studio' && parts[1] === '3d')) {
+    return { view: 'manager3d', boxId: null, raw: '#/3d-manager' };
   }
 
   if (parts[0] === 'manager' || (parts[0] === 'studio' && parts[1] === 'catalog')) {
