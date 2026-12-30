@@ -13,6 +13,7 @@ import {
 import { regen } from './generators/index.js';
 import {
   getBoxCutouts,
+  setBoxCutouts,
   addBoxCutout,
   updateBoxCutout,
   duplicateBoxCutout,
@@ -834,9 +835,34 @@ export function initEventListeners() {
     requestAnimationFrame(syncRulerCarriage);
   };
 
+  const CAT_SORT_ORDER = { CARTON: 0, TRAY: 1, GABLE: 2, CARRIER: 3, CUSTOM: 4 };
+  const catalogSortSel = document.getElementById('sel-catalog-sort');
+
   const renderCatalogGrid = () => {
     if (!catalogGrid) return;
-    const boxes = allBoxes();
+    const sortMode = catalogSortSel?.value || 'default';
+    const rawBoxes = allBoxes();
+    const boxes = rawBoxes.map((b, idx) => ({ b, idx })).sort((a, z) => {
+      if (sortMode === 'updated') {
+        const ta = Number(a.b.updatedAt || a.b.createdAt || 0);
+        const tz = Number(z.b.updatedAt || z.b.createdAt || 0);
+        if (tz !== ta) return tz - ta;
+        return a.idx - z.idx;
+      }
+      if (sortMode === 'az' || sortMode === 'za') {
+        const na = getLocalizedBoxLabel(a.b);
+        const nz = getLocalizedBoxLabel(z.b);
+        const cmp = na.localeCompare(nz, undefined, { sensitivity: 'base', numeric: true });
+        return sortMode === 'az' ? cmp : -cmp;
+      }
+      if (sortMode === 'category') {
+        const ca = CAT_SORT_ORDER[getBoxCategoryGroup(a.b)] ?? 99;
+        const cz = CAT_SORT_ORDER[getBoxCategoryGroup(z.b)] ?? 99;
+        if (ca !== cz) return ca - cz;
+        return getLocalizedBoxLabel(a.b).localeCompare(getLocalizedBoxLabel(z.b), undefined, { sensitivity: 'base', numeric: true });
+      }
+      return a.idx - z.idx;
+    }).map(x => x.b);
     catalogGrid.innerHTML = '';
 
     boxes.forEach(desc => {
@@ -908,6 +934,10 @@ export function initEventListeners() {
 
   document.querySelectorAll('.cat-chip').forEach(chip => {
     chip.addEventListener('click', () => setCatalogCategory(chip.dataset.cat));
+  });
+  catalogSortSel?.addEventListener('change', () => {
+    renderCatalogGrid();
+    if (bootRevealComplete) animateCatalogFilter();
   });
   document.querySelectorAll('.ruler-stop').forEach(stop => {
     stop.addEventListener('click', () => setCatalogCategory(stop.dataset.rulerCat));
@@ -1569,8 +1599,139 @@ export function initEventListeners() {
     if (bootRevealComplete && viewMode !== '3d') {
       animateDielinePlot(document.getElementById('svg-canvas'));
     }
+    if (typeof window.__mahaResetWsBaseline === 'function') {
+      window.__mahaResetWsBaseline();
+    }
     closeMobileDrawer();
   };
+
+  // ── 2D Workspace Undo / Redo (per boxId, no snapshots) ───────────────────
+  const WS_MAX_HISTORY = 35;
+  const wsHistory = new Map();
+  let wsLastBaselineJson = '';
+  let wsHistoryTimer = null;
+  const cloneObj = (o) => {
+    try { return JSON.parse(JSON.stringify(o)); } catch { return o; }
+  };
+  const getWsHistory = (boxId = curType) => {
+    if (!wsHistory.has(boxId)) wsHistory.set(boxId, { undo: [], redo: [] });
+    return wsHistory.get(boxId);
+  };
+  const captureWsState = (boxId = curType) => ({
+    saved: cloneObj(savedState[boxId] || {}),
+    cutouts: cloneObj(getBoxCutouts(boxId) || []),
+    fillColor,
+    boardCaliper
+  });
+  const syncWsUndoRedoButtons = () => {
+    const h = getWsHistory(curType);
+    const uBtn = document.getElementById('btn-ws-undo');
+    const rBtn = document.getElementById('btn-ws-redo');
+    if (uBtn) uBtn.disabled = h.undo.length === 0;
+    if (rBtn) rBtn.disabled = h.redo.length === 0;
+  };
+  const resetWsBaseline = () => {
+    wsLastBaselineJson = JSON.stringify(captureWsState(curType));
+    syncWsUndoRedoButtons();
+  };
+  window.__mahaResetWsBaseline = resetWsBaseline;
+
+  const commitWsHistoryIfChanged = () => {
+    const curJson = JSON.stringify(captureWsState(curType));
+    if (!wsLastBaselineJson) {
+      wsLastBaselineJson = curJson;
+      return;
+    }
+    if (curJson === wsLastBaselineJson) return;
+    const h = getWsHistory(curType);
+    h.undo.push(JSON.parse(wsLastBaselineJson));
+    if (h.undo.length > WS_MAX_HISTORY) h.undo.shift();
+    h.redo.length = 0;
+    wsLastBaselineJson = curJson;
+    syncWsUndoRedoButtons();
+  };
+  const scheduleWsHistoryCommit = () => {
+    if (wsHistoryTimer) clearTimeout(wsHistoryTimer);
+    wsHistoryTimer = setTimeout(commitWsHistoryIfChanged, 280);
+  };
+
+  const applyWsState = (snap, toastMsg = '') => {
+    if (!snap || typeof snap !== 'object') return;
+    if (snap.saved && typeof snap.saved === 'object') {
+      savedState[curType] = cloneObj(snap.saved);
+      const s = savedState[curType];
+      ['L', 'W', 'H', 'bleed', 'vent', 'topfold', 'rim', 'hw', 'hh'].forEach(k => {
+        const el = document.getElementById(`inp-${k}`);
+        if (el && s[k] !== undefined) el.value = String(s[k]);
+      });
+      if (s.size && document.getElementById('inp-size')) {
+        document.getElementById('inp-size').value = String(s.size);
+      }
+      if (s.handle !== undefined) setIsHandleActive(Boolean(s.handle));
+      const desc = getBox(curType);
+      (desc?.params || []).forEach(p => {
+        const el = document.getElementById(`inp-${p.key}`);
+        if (el && s[p.key] !== undefined) el.value = String(s[p.key]);
+      });
+    }
+    if (Array.isArray(snap.cutouts)) {
+      setBoxCutouts(curType, snap.cutouts);
+      selectedCutoutId = snap.cutouts[0]?.id || null;
+      setSelectedCutoutOverlayState({ selectedId: selectedCutoutId, snapGuides: null });
+    }
+    if (typeof snap.fillColor === 'string' && snap.fillColor) {
+      setFillColor(snap.fillColor);
+      updateCanvasFillColor(snap.fillColor);
+    }
+    if (Number.isFinite(Number(snap.boardCaliper))) {
+      setBoardCaliper(Number(snap.boardCaliper));
+      const calEl = document.getElementById('inp-caliper');
+      if (calEl) calEl.value = String(Number(snap.boardCaliper));
+    }
+    regen();
+    updateConstraintsUI();
+    syncCutoutsPanelUI();
+    if (viewMode === '3d') sync3DIfActive();
+    wsLastBaselineJson = JSON.stringify(captureWsState(curType));
+    syncWsUndoRedoButtons();
+    if (toastMsg) showStatus(toastMsg);
+  };
+
+  const doWsUndo = () => {
+    const h = getWsHistory(curType);
+    if (h.undo.length === 0) return;
+    h.redo.push(captureWsState(curType));
+    applyWsState(h.undo.pop(), 'Undo');
+  };
+  const doWsRedo = () => {
+    const h = getWsHistory(curType);
+    if (h.redo.length === 0) return;
+    h.undo.push(captureWsState(curType));
+    applyWsState(h.redo.pop(), 'Redo');
+  };
+
+  document.getElementById('btn-ws-undo')?.addEventListener('click', doWsUndo);
+  document.getElementById('btn-ws-redo')?.addEventListener('click', doWsRedo);
+  const viewEditorForHistory = document.getElementById('view-editor');
+  viewEditorForHistory?.addEventListener('change', scheduleWsHistoryCommit);
+  viewEditorForHistory?.addEventListener('input', scheduleWsHistoryCommit);
+  viewEditorForHistory?.addEventListener('click', (e) => {
+    if (e.target?.closest?.('[data-cutout-action], #btn-add-cutout, #btn-clear-cutouts, [data-fill-swatch]')) {
+      scheduleWsHistoryCommit();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!viewEditorForHistory || viewEditorForHistory.hidden) return;
+    if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) doWsRedo();
+      else doWsUndo();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      doWsRedo();
+    }
+  });
 
   // ── Page 4 & 5: COPY SVG & Export Modal Two-Way Sync ────────────────────
   let copyResetTimer = null;
@@ -2202,7 +2363,14 @@ export function initEventListeners() {
 
       btn.appendChild(iconWrap);
       btn.appendChild(textWrap);
-      btn.addEventListener('click', () => populateMgrDetail(desc.id));
+      btn.addEventListener('click', () => {
+        populateMgrDetail(desc.id);
+        if (window.matchMedia('(max-width: 900px)').matches) {
+          document.getElementById('view-studio-catalog')?.classList.add('is-mobile-detail-open');
+          const pane = document.getElementById('mgr-detail-pane');
+          if (pane) pane.scrollTop = 0;
+        }
+      });
       mgrListEl.appendChild(btn);
     });
 
@@ -2211,6 +2379,15 @@ export function initEventListeners() {
   };
 
   mgrSearchInp?.addEventListener('input', renderMgrList);
+  document.getElementById('btn-mgr-mobile-back')?.addEventListener('click', () => {
+    document.getElementById('view-studio-catalog')?.classList.remove('is-mobile-detail-open');
+  });
+  document.addEventListener('keydown', (e) => {
+    const mgrView = document.getElementById('view-studio-catalog');
+    if (e.key === 'Escape' && mgrView && !mgrView.hidden && mgrView.classList.contains('is-mobile-detail-open')) {
+      mgrView.classList.remove('is-mobile-detail-open');
+    }
+  });
   document.querySelectorAll('[data-mgr-filter]').forEach(btn => {
     btn.addEventListener('click', () => {
       activeMgrFilter = btn.getAttribute('data-mgr-filter') || 'all';

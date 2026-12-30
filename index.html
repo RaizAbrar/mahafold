@@ -193,7 +193,14 @@
               <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="GABLE" data-i18n="catalog.cat.GABLE">Gable</button>
               <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CARRIER" data-i18n="catalog.cat.CARRIER">Bag &amp; Wrap</button>
               <button type="button" class="k-btn k-btn--ghost cat-chip" data-cat="CUSTOM" data-i18n="catalog.cat.CUSTOM">Custom</button>
-              <button type="button" class="k-btn" id="btn-catalog-import-pkg" style="margin-left:auto;" data-i18n="pkg.importBtn">Import .mahafold.json</button>
+              <select id="sel-catalog-sort" class="field-input sort-select" style="margin-left:auto;" aria-label="Sort Dieline Catalog">
+                <option value="default" data-i18n="sort.default">Default Order</option>
+                <option value="updated" data-i18n="sort.updated">Recently Updated</option>
+                <option value="az" data-i18n="sort.az">Name (A → Z)</option>
+                <option value="za" data-i18n="sort.za">Name (Z → A)</option>
+                <option value="category" data-i18n="sort.category">Category</option>
+              </select>
+              <button type="button" class="k-btn" id="btn-catalog-import-pkg" data-i18n="pkg.importBtn">Import .mahafold.json</button>
               <input type="file" id="inp-catalog-import-pkg" accept=".json,.mahafold.json,application/json" hidden>
             </div>
           </div>
@@ -279,6 +286,19 @@
             <button type="button" class="k-seg-btn is-active" id="btn-mode-2d" aria-pressed="true">2D</button>
             <button type="button" class="k-seg-btn" id="btn-mode-3d" aria-pressed="false">3D</button>
           </div>
+
+          <button type="button" class="k-btn k-btn--ghost hide-mobile" id="btn-ws-undo" disabled aria-label="Undo" data-i18n-title="editor.undo" title="Undo (Ctrl+Z)">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M6 7H3V4"></path>
+              <path d="M3.5 7A7 7 0 1 1 5 15"></path>
+            </svg>
+          </button>
+          <button type="button" class="k-btn k-btn--ghost hide-mobile" id="btn-ws-redo" disabled aria-label="Redo" data-i18n-title="editor.redo" title="Redo (Ctrl+Y)">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M14 7h3V4"></path>
+              <path d="M16.5 7A7 7 0 1 0 15 15"></path>
+            </svg>
+          </button>
 
           <button type="button" class="k-btn k-btn--solid" id="btn-open-export">
             <span aria-hidden="true">↓</span>
@@ -717,6 +737,7 @@
         <!-- Right Column: Bilingual Metadata & Icon Editor -->
         <main class="mgr-detail-pane" id="mgr-detail-pane">
           <div class="mgr-detail-inner" id="mgr-detail-inner">
+            <button type="button" class="k-btn k-btn--ghost mgr-mobile-back" id="btn-mgr-mobile-back" data-i18n="mgr.backToList">← Back to List</button>
             <div class="mgr-detail-banner">
               <div class="mgr-detail-id-group">
                 <span class="mgr-detail-icon" id="mgr-detail-icon" aria-hidden="true"></span>
