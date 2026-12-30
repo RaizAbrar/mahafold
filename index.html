@@ -688,6 +688,7 @@
         </div>
 
         <div class="topbar-group">
+          <a href="#/3d-manager" class="k-btn" data-i18n="mgr.open3dManager">3D Manager</a>
           <button type="button" id="btn-mgr-import-pkg" class="k-btn" data-i18n="pkg.importBtn">Import .mahafold.json</button>
           <button type="button" id="btn-reset-sandbox" class="k-btn" data-i18n="mgr.resetSandbox">Reset Local Data</button>
           <button type="button" id="btn-restore-builtins" class="k-btn is-hidden">Restore Default Templates</button>
@@ -812,6 +813,87 @@
               <div class="mgr-card-actions">
                 <button type="button" class="k-btn k-btn--danger" id="btn-mgr-delete" data-i18n="mgr.deleteBtn">Delete Packaging...</button>
               </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </section>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         VIEW 5 (#/3d-manager | #/studio/3d): 3D FOLD RIG MANAGER
+    ════════════════════════════════════════════════════════════════ -->
+    <section class="maha-view view-studio-catalog" id="view-studio-3d" hidden aria-label="3D Fold Rig Manager">
+      <header class="k-topbar mgr-topbar">
+        <div class="topbar-group mgr-topbar-left">
+          <a href="#/manager" class="k-btn k-btn--ghost topbar-back" data-i18n-title="nav.backCatalog" aria-label="Back to Packaging Manager">
+            <span aria-hidden="true">←</span>
+          </a>
+          <span class="k-roletag hide-mobile" data-i18n="mgr3d.tag">MOD-06 / 3D MANAGER</span>
+          <h1 class="mgr-topbar-title" data-i18n="mgr3d.title">3D Fold Rig Manager</h1>
+        </div>
+        <div class="topbar-group">
+          <a href="tools/studio3d.html" class="k-btn k-btn--solid" data-i18n="mgr3d.openStudioTop">Open 3D Studio</a>
+          <div class="k-seg" role="group" aria-label="Language Switch">
+            <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true">EN</button>
+            <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false">ID</button>
+          </div>
+          <button type="button" class="k-btn js-theme-toggle" aria-label="Toggle color theme">Theme</button>
+        </div>
+      </header>
+
+      <div class="mgr-layout">
+        <aside class="mgr-list-pane" aria-label="3D Rig Template List">
+          <div class="mgr-list-head">
+            <input type="search" id="inp-mgr3d-search" class="field-input" placeholder="Search packaging 3D rigs..." data-i18n-placeholder="mgr3d.searchPlaceholder" autocomplete="off">
+            <div class="k-seg mgr-filter-seg" id="mgr3d-filters" role="group" aria-label="Filter 3D Rigs">
+              <button type="button" class="k-seg-btn is-active" data-m3d-filter="all" data-i18n="mgr3d.filterAll">All</button>
+              <button type="button" class="k-seg-btn" data-m3d-filter="legacy" data-i18n="mgr3d.filterLegacy">Legacy</button>
+              <button type="button" class="k-seg-btn" data-m3d-filter="auto" data-i18n="mgr3d.filterAuto">Auto-Rig</button>
+              <button type="button" class="k-seg-btn" data-m3d-filter="none" data-i18n="mgr3d.filterNone">No 3D</button>
+            </div>
+          </div>
+          <div class="mgr-list-scroll" id="mgr3d-list"></div>
+        </aside>
+
+        <main class="mgr-detail-pane" id="mgr3d-detail-pane">
+          <div class="mgr-detail-inner">
+            <button type="button" class="k-btn k-btn--ghost mgr-mobile-back" id="btn-mgr3d-mobile-back" data-i18n="mgr.backToList">← Back to List</button>
+
+            <div class="mgr-detail-banner">
+              <div class="mgr-detail-id-group">
+                <div>
+                  <div class="mgr-detail-badges">
+                    <span class="k-idchip" id="mgr3d-detail-code">TA-RTE</span>
+                    <span class="k-idchip" id="mgr3d-detail-source">LEGACY RIG</span>
+                  </div>
+                  <h2 class="mgr-detail-heading" id="mgr3d-detail-title">Reverse Tuck End Box</h2>
+                </div>
+              </div>
+              <div class="mgr-detail-links">
+                <a href="tools/studio3d.html?box=rtebox" class="k-btn k-btn--solid" id="btn-mgr3d-open-studio" data-i18n="mgr3d.openStudio">Open in 3D Studio →</a>
+                <a href="#/dieline" class="k-btn" id="btn-mgr3d-open-gen" data-i18n="mgr.openGenerator">Open in Dieline Generator</a>
+                <button type="button" class="k-btn k-btn--ghost is-hidden" id="btn-mgr3d-reset-override" data-i18n="mgr3d.resetOverride">Reset Local 3D Overrides</button>
+              </div>
+            </div>
+
+            <div class="mgr-card is-hidden" id="mgr3d-mode-card">
+              <div class="section-head">
+                <h3 class="section-label k-micro" data-i18n="mgr3d.secMode">3D Rig Engine Mode</h3>
+                <span class="k-reg" aria-hidden="true"></span>
+              </div>
+              <p class="k-muted" style="margin:0 0 10px;font-size:12.5px;" data-i18n="mgr3d.modeDesc">This template has both a hand-crafted Legacy Rig and a parametric STUDIO_BLUEPRINT. Choose which engine drives the 3D viewer locally.</p>
+              <div class="mgr-card-actions">
+                <button type="button" class="k-btn" id="btn-mgr3d-mode-legacy" data-i18n="mgr3d.useLegacy">Legacy Hand-Crafted Rig</button>
+                <button type="button" class="k-btn" id="btn-mgr3d-mode-auto" data-i18n="mgr3d.useAuto">Blueprint Auto-Rig</button>
+              </div>
+            </div>
+
+            <div class="mgr-card" id="mgr3d-diag-card">
+              <div class="section-head">
+                <h3 class="section-label k-micro" data-i18n="mgr3d.secDiag">Auto-Rig Kinematic Diagnostics</h3>
+                <span class="k-dash" aria-hidden="true"></span>
+              </div>
+              <div id="mgr3d-diag-body"></div>
             </div>
           </div>
         </main>

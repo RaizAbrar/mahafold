@@ -36,6 +36,7 @@ import { normalizeThemeIconSvg } from './icon-utils.js';
 import { bindHoldConfirm } from './hold-confirm.js';
 import { generateStudioDescriptorCode } from './studio/codegen.js';
 import { downloadTemplatePackage, importTemplatePackage } from './template-package.js';
+import { initManager3D } from './studio/manager3d.js';
 import {
   t, getLang, applyI18n, bindLangSwitchers,
   getLocalizedBoxLabel, getLocalizedBoxRole, DEFAULT_BOX_I18N
@@ -2553,17 +2554,20 @@ export function initEventListeners() {
     autoFillExportFields(curType);
     regen();
     syncCutoutsPanelUI();
+    mgr3dController.refresh();
     if (parseRoute().view === 'manager') {
       renderMgrList();
     }
   });
 
   // ── SPA View Router ──────────────────────────────────────────────────────
+  const mgr3dController = initManager3D({ showStatus });
   const views = {
     hub: document.getElementById('view-hub'),
     catalog: document.getElementById('view-catalog'),
     editor: document.getElementById('view-editor'),
-    manager: document.getElementById('view-studio-catalog')
+    manager: document.getElementById('view-studio-catalog'),
+    manager3d: document.getElementById('view-studio-3d')
   };
 
   const applyActiveRoute = (route = parseRoute()) => {
@@ -2601,6 +2605,8 @@ export function initEventListeners() {
       window.selectBoxType(targetBox.id);
     } else if (route.view === 'manager') {
       renderMgrList();
+    } else if (route.view === 'manager3d') {
+      mgr3dController.refresh();
     }
   };
 
@@ -2615,6 +2621,7 @@ export function initEventListeners() {
         { lines: ['DIELINE', 'GENERATOR'], isCurrent: route.view === 'catalog', onSelect: () => navigate('#/dieline') },
         { lines: ['STUDIO', 'GENERATOR'], isCurrent: false, onSelect: () => { window.location.href = '/studio'; } },
         { lines: ['PACKAGING', 'MANAGER'], isCurrent: route.view === 'manager', onSelect: () => navigate('#/manager') },
+        { lines: ['3D', 'STUDIO'], isCurrent: false, onSelect: () => { window.location.href = 'tools/studio3d.html'; } },
         { lines: ['← HOME'], isCurrent: route.view === 'hub', onSelect: () => navigate('#/') }
       ];
     },

@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>MAHAFOLD — 3D Studio</title>
+  <script>
+    (() => {
+      try {
+        const saved = localStorage.getItem('mahafold_theme');
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const theme = saved === 'light' || saved === 'dark' ? saved : (prefersDark ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+        const savedLang = localStorage.getItem('mahafold_lang');
+        if (savedLang === 'id' || savedLang === 'en') {
+          document.documentElement.setAttribute('lang', savedLang);
+        }
+      } catch {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    body.s3d-body {
+      margin: 0;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      display: flex;
+      flex-direction: column;
+      font: 400 13px/1.45 var(--f-body);
+    }
+
+    .s3d-topbar {
+      height: 46px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 12px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      z-index: 10;
+    }
+    .s3d-top-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .s3d-title-stack {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.05;
+    }
+    .s3d-title-top {
+      font: 500 9.5px/1 var(--f-mono);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--ink-2);
+    }
+    .s3d-title-main {
+      font: 600 13.5px/1.1 var(--f-display);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+    .s3d-select-model {
+      min-width: 210px;
+      max-width: 280px;
+      height: 30px;
+      padding: 0 8px;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      font: 500 11.5px/1 var(--f-mono);
+    }
+
+    .s3d-workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr) 310px;
+      overflow: hidden;
+    }
+
+    .s3d-pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    .s3d-pane--left {
+      border-right: 1px solid var(--line);
+    }
+    .s3d-pane--right {
+      border-left: 1px solid var(--line);
+    }
+    .s3d-pane-head {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--bg);
+    }
+    .s3d-pane-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Tree Nodes */
+    .s3d-tree {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .s3d-node-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--line-soft);
+      cursor: pointer;
+      text-align: left;
+      font: 400 12px/1.2 var(--f-body);
+    }
+    .s3d-node-btn:hover {
+      border-color: var(--ink);
+    }
+    .s3d-node-btn.is-active {
+      background: var(--card);
+      color: var(--card-ink);
+      border-color: var(--accent);
+      outline: 1px solid var(--accent);
+    }
+    .s3d-node-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 500;
+    }
+    .s3d-node-meta {
+      flex: none;
+      font: 500 10px/1 var(--f-mono);
+      font-variant-numeric: tabular-nums;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-2);
+    }
+    .s3d-node-btn.is-active .s3d-node-meta {
+      color: var(--lime);
+    }
+    .s3d-node-btn.is-modified {
+      border-left: 3px solid var(--accent);
+    }
+
+    /* Center 3D Viewport */
+    .s3d-stage {
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      background: var(--canvas-bg);
+      overflow: hidden;
+    }
+    .s3d-host {
+      position: absolute;
+      inset: 0;
+    }
+    .s3d-host canvas {
+      width: 100% !important;
+      height: 100% !important;
+      display: block;
+    }
+    .s3d-hud-top {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .s3d-pill {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      font: 500 10.5px/1 var(--f-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .s3d-pill[data-state="clash"] {
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+    .s3d-pill[data-state="clear"] {
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+
+    .s3d-hud-bottom {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .s3d-bar {
+      pointer-events: auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+    }
+    .s3d-fold-slider {
+      flex: 1 1 160px;
+      min-width: 120px;
+      accent-color: var(--accent);
+    }
+    .s3d-dim-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .s3d-dim-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font: 500 11px/1 var(--f-mono);
+      color: var(--ink-2);
+    }
+    .s3d-dim-inp {
+      width: 56px;
+      height: 24px;
+      padding: 0 5px;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      font: 500 11.5px/1 var(--f-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Right Inspector Cards */
+    .s3d-card {
+      border: 1px solid var(--line);
+      background: var(--bg);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .s3d-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .s3d-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .s3d-quick-angles {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+    }
+    .s3d-quick-angles .k-btn {
+      padding: 4px 2px;
+      font-size: 10.5px;
+      justify-content: center;
+    }
+    .s3d-toggle-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .s3d-check {
+      width: 15px;
+      height: 15px;
+      accent-color: var(--accent);
+    }
+    .s3d-diag-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+    .s3d-diag-cell {
+      border: 1px solid var(--line-soft);
+      background: var(--panel);
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .s3d-diag-val {
+      font: 600 13px/1.1 var(--f-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+    #lbl-s3d-fold,
+    #lbl-node-angle,
+    .s3d-card input[type="number"] {
+      font-variant-numeric: tabular-nums;
+    }
+    .s3d-toast {
+      position: fixed;
+      top: 56px;
+      right: 16px;
+      z-index: 40;
+      padding: 7px 12px;
+      background: var(--card);
+      color: var(--card-ink);
+      border: 1px solid var(--accent);
+      font: 500 11px/1 var(--f-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .s3d-toast.is-hidden {
+      display: none;
+    }
+    .s3d-lock-err {
+      color: var(--danger);
+      font: 500 11.5px/1.35 var(--f-mono);
+      min-height: 16px;
+    }
+    .s3d-field-label {
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    @media (max-width: 980px) {
+      body.s3d-body {
+        height: auto;
+        min-height: 100dvh;
+        overflow-x: hidden;
+        overflow-y: auto;
+      }
+      .s3d-topbar {
+        height: auto;
+        min-height: 46px;
+        flex-wrap: wrap;
+        padding: 8px 10px;
+      }
+      .s3d-top-group {
+        flex-wrap: wrap;
+      }
+      .s3d-workspace {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto auto;
+        overflow: visible;
+      }
+      .s3d-stage {
+        order: 1;
+        min-height: 54vh;
+      }
+      .s3d-pane--left {
+        order: 2;
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+      .s3d-pane--right {
+        order: 3;
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+      .s3d-pane-scroll {
+        overflow-y: visible;
+      }
+      .s3d-select-model {
+        min-width: 140px;
+        max-width: 210px;
+      }
+      .s3d-dim-inp,
+      .s3d-card input[type="number"] {
+        font-size: max(16px, 1em);
+      }
+    }
+  </style>
+</head>
+<body class="s3d-body">
+  <header class="s3d-topbar">
+    <div class="s3d-top-group">
+      <a href="/#/3d-manager" class="k-btn k-btn--ghost" id="btn-s3d-back" title="Back to 3D Manager">←</a>
+      <div class="s3d-title-stack">
+        <span class="s3d-title-top" data-i18n="s3d.modCode">MOD-05 / FOLD RIG</span>
+        <strong class="s3d-title-main" data-i18n="s3d.title">3D STUDIO</strong>
+      </div>
+      <select id="sel-s3d-model" class="s3d-select-model" aria-label="Select 3D Model"></select>
+      <label class="k-btn k-btn--ghost" style="cursor:pointer;" data-i18n-title="s3d.loadFileTip" title="Load Blueprint .js or JSON">
+        <span data-i18n="s3d.loadJson">Load .js / JSON</span>
+        <input type="file" id="inp-s3d-file" accept=".js,.mjs,.json,text/javascript,application/json" hidden>
+      </label>
+    </div>
+
+    <div class="s3d-top-group">
+      <button type="button" class="k-btn k-btn--solid" id="btn-s3d-save" data-i18n="s3d.saveCatalog">Save 3D to Catalog</button>
+      <button type="button" class="k-btn" id="btn-s3d-copy-json" data-i18n="s3d.copyJson">Copy fold3d JSON</button>
+      <button type="button" class="k-btn k-btn--ghost" id="btn-s3d-reset-all" data-i18n="s3d.resetAll">Reset</button>
+      <div class="k-seg" role="group" aria-label="Language Switch">
+        <button type="button" class="k-seg-btn is-active" data-lang-btn="en" aria-pressed="true">EN</button>
+        <button type="button" class="k-seg-btn" data-lang-btn="id" aria-pressed="false">ID</button>
+      </div>
+      <button type="button" class="k-btn js-theme-toggle" id="btn-s3d-theme" aria-label="Toggle color theme">Theme</button>
+    </div>
+  </header>
+
+  <main class="s3d-workspace">
+    <!-- LEFT: KINEMATIC HINGE TREE -->
+    <aside class="s3d-pane s3d-pane--left" aria-label="Kinematic Hinge Tree">
+      <div class="s3d-pane-head">
+        <span class="k-micro" data-i18n="s3d.treeTitle">Hinge Tree</span>
+        <span class="k-micro k-muted" id="s3d-tree-count">0 NODES</span>
+      </div>
+      <div class="s3d-pane-scroll">
+        <div class="s3d-diag-grid" id="s3d-diag-grid">
+          <div class="s3d-diag-cell">
+            <span class="k-micro k-muted" data-i18n="s3d.panels">Panels</span>
+            <span class="s3d-diag-val" id="diag-panels">0</span>
+          </div>
+          <div class="s3d-diag-cell">
+            <span class="k-micro k-muted" data-i18n="s3d.flaps">Flaps</span>
+            <span class="s3d-diag-val" id="diag-flaps">0</span>
+          </div>
+          <div class="s3d-diag-cell">
+            <span class="k-micro k-muted" data-i18n="s3d.slits">Slits</span>
+            <span class="s3d-diag-val" id="diag-slits">0</span>
+          </div>
+          <div class="s3d-diag-cell">
+            <span class="k-micro k-muted" data-i18n="s3d.spliced">Notched</span>
+            <span class="s3d-diag-val" id="diag-spliced">0</span>
+          </div>
+        </div>
+
+        <div class="s3d-tree" id="s3d-tree-list" role="tree"></div>
+      </div>
+    </aside>
+
+    <!-- CENTER: LIVE 3D VIEWPORT -->
+    <section class="s3d-stage" aria-label="3D Fold Viewport">
+      <div class="s3d-host" id="s3d-canvas-host"></div>
+
+      <div class="s3d-hud-top">
+        <div class="s3d-pill" id="s3d-clash-pill" data-state="clear">
+          <span class="k-status" data-state="approved" aria-hidden="true"></span>
+          <span id="s3d-clash-text">SPEC CLEAR ■</span>
+        </div>
+        <div class="s3d-pill" id="s3d-source-pill">AUTO-RIG · TRAY</div>
+      </div>
+
+      <div class="s3d-hud-bottom">
+        <div class="s3d-bar">
+          <button type="button" class="k-btn k-btn--solid" id="btn-s3d-play" data-i18n="s3d.play">Play</button>
+          <input type="range" id="inp-s3d-fold" class="s3d-fold-slider" min="0" max="100" step="1" value="88" aria-label="Fold Progress">
+          <span class="k-micro" id="lbl-s3d-fold">88%</span>
+          <button type="button" class="k-btn" id="btn-s3d-fit" data-i18n="s3d.fit">Fit</button>
+          <div class="color-row" id="s3d-swatches" style="margin:0;">
+            <button type="button" class="color-btn color-btn--kraft active" data-hex="#E1D5C9" title="Kraft"></button>
+            <button type="button" class="color-btn color-btn--paper" data-hex="#F6F4EF" title="White"></button>
+            <button type="button" class="color-btn color-btn--carbon" data-hex="#2A2825" title="Carbon"></button>
+            <button type="button" class="color-btn color-btn--accent" data-hex="#0B8E9B" title="Teal"></button>
+          </div>
+        </div>
+
+        <div class="s3d-bar">
+          <span class="k-micro k-muted" data-i18n="s3d.liveDims">Test Dims (mm)</span>
+          <div class="s3d-dim-group" id="s3d-dim-inputs"></div>
+          <label class="s3d-dim-chip">
+            T
+            <input type="number" id="inp-s3d-caliper" class="s3d-dim-inp" value="0.5" min="0.2" max="5" step="0.1">
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: FOLD & RIG INSPECTOR -->
+    <aside class="s3d-pane s3d-pane--right" aria-label="Fold Inspector">
+      <div class="s3d-pane-head">
+        <span class="k-micro" data-i18n="s3d.inspectorTitle">Fold Inspector</span>
+        <span class="k-idchip" id="s3d-active-id">—</span>
+      </div>
+
+      <div class="s3d-pane-scroll">
+        <!-- Global Settings Card -->
+        <div class="s3d-card">
+          <div class="s3d-toggle-line">
+            <span class="k-micro" data-i18n="s3d.globalSec">Global Rig Config</span>
+            <span class="k-reg" aria-hidden="true"></span>
+          </div>
+
+          <div class="s3d-field">
+            <label class="k-micro k-muted" for="sel-s3d-root" data-i18n="s3d.rootPanel">Root Panel (Stationary)</label>
+            <select id="sel-s3d-root" class="field-input"></select>
+          </div>
+
+          <div class="s3d-field">
+            <label class="k-micro k-muted" for="sel-s3d-orient" data-i18n="s3d.orientation">3D Orientation</label>
+            <select id="sel-s3d-orient" class="field-input">
+              <option value="flat" data-i18n="s3d.orientFlat">Flat Base (Tray / Mailer)</option>
+              <option value="upright" data-i18n="s3d.orientUpright">Upright Stand (Tubular / Bag)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Selected Node Override Card -->
+        <div class="s3d-card" id="s3d-node-card">
+          <div class="s3d-toggle-line">
+            <span class="k-micro" id="s3d-sel-title" data-i18n="s3d.selectNode">Select a Node</span>
+            <span class="k-micro k-muted" id="s3d-sel-kind">—</span>
+          </div>
+
+          <div id="s3d-node-empty" class="k-muted" style="font-size:12px;" data-i18n="s3d.selectHint">
+            Click any panel or flap in the Hinge Tree to tune its fold angle, stage timing, and Z-layer offset.
+          </div>
+
+          <div id="s3d-node-controls" hidden style="display:flex;flex-direction:column;gap:8px;">
+            <label class="s3d-toggle-line">
+              <span class="k-micro" data-i18n="s3d.foldEnabled">Enable Fold</span>
+              <input type="checkbox" id="chk-node-enabled" class="s3d-check" checked>
+            </label>
+
+            <div class="s3d-field">
+              <div class="s3d-toggle-line">
+                <label class="k-micro k-muted" for="inp-node-angle" data-i18n="s3d.maxAngle">Fold Angle (°)</label>
+                <span class="k-micro" id="lbl-node-angle">90°</span>
+              </div>
+              <input type="range" id="rng-node-angle" min="-180" max="180" step="1" value="90" style="accent-color:var(--accent);">
+              <input type="number" id="inp-node-angle" class="field-input" min="-180" max="180" step="1" value="90">
+              <div class="s3d-quick-angles">
+                <button type="button" class="k-btn" data-quick-angle="0">0°</button>
+                <button type="button" class="k-btn" data-quick-angle="90">90°</button>
+                <button type="button" class="k-btn" data-quick-angle="-90">-90°</button>
+                <button type="button" class="k-btn" data-quick-angle="180">180°</button>
+              </div>
+            </div>
+
+            <div class="s3d-row-2">
+              <div class="s3d-field">
+                <label class="k-micro k-muted" for="inp-node-t0" data-i18n="s3d.stageStart">Stage Start</label>
+                <input type="number" id="inp-node-t0" class="field-input" min="0" max="1" step="0.05" value="0">
+              </div>
+              <div class="s3d-field">
+                <label class="k-micro k-muted" for="inp-node-t1" data-i18n="s3d.stageEnd">Stage End</label>
+                <input type="number" id="inp-node-t1" class="field-input" min="0" max="1" step="0.05" value="0.5">
+              </div>
+            </div>
+
+            <div class="s3d-field">
+              <label class="k-micro k-muted" for="inp-node-zoff" data-i18n="s3d.zOffset">Z-Layer Offset (mm)</label>
+              <input type="number" id="inp-node-zoff" class="field-input" min="-10" max="10" step="0.1" value="0">
+            </div>
+
+            <label class="s3d-toggle-line">
+              <span class="k-micro" data-i18n="s3d.skipClash">Ignore Clash Check</span>
+              <input type="checkbox" id="chk-node-skipclash" class="s3d-check">
+            </label>
+
+            <button type="button" class="k-btn k-btn--ghost" id="btn-node-reset" data-i18n="s3d.resetNode">Reset Node to Auto</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="s3d-toast is-hidden" id="s3d-toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/src/studio/studio3d-app.js"></script>
+</body>
+</html>
