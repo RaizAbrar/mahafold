@@ -537,9 +537,13 @@ export function updateConstraintsUI() {
   const rules = Array.isArray(desc.constraints) ? desc.constraints : [];
   const hardRules = rules.filter(r => r.severity !== 'warn');
   const boundErrors = [];
-  const baseParamsToCheck = curType === 'sleeve'
-    ? ['L', 'W']
-    : (curType === 'trayhollowwall' ? ['L', 'W', 'H', 'rim'] : ['L', 'W', 'H']);
+  const paramKeys = new Set(Array.isArray(desc.params) ? desc.params.map(p => p?.key).filter(Boolean) : []);
+  const hasExplicitParams = paramKeys.size > 0;
+  const baseParamsToCheck = hasExplicitParams
+    ? ['L', 'W', 'H', 'rim'].filter(k => paramKeys.has(k))
+    : (curType === 'sleeve'
+      ? ['L', 'W']
+      : (curType === 'trayhollowwall' ? ['L', 'W', 'H', 'rim'] : ['L', 'W', 'H']));
   const paramsToCheck = [...baseParamsToCheck, ...extraDefs.map(p => p.key)];
 
   paramsToCheck.forEach(param => {
@@ -1465,17 +1469,19 @@ export function initEventListeners() {
     ensureSavedState(boxId, desc);
 
     document.getElementById('dims-variable')?.classList.remove('is-hidden');
-    if (boxId === 'sleeve') {
-      document.getElementById('row-L')?.classList.remove('is-hidden');
-      document.getElementById('row-W')?.classList.remove('is-hidden');
-      if (savedState[boxId].L !== undefined) document.getElementById('inp-L').value = savedState[boxId].L;
-      if (savedState[boxId].W !== undefined) document.getElementById('inp-W').value = savedState[boxId].W;
-    } else {
-      document.getElementById('row-L')?.classList.remove('is-hidden');
-      document.getElementById('row-W')?.classList.remove('is-hidden');
+    const pKeys = new Set(Array.isArray(desc.params) ? desc.params.map(p => p?.key).filter(Boolean) : []);
+    const hasH = pKeys.size > 0 ? pKeys.has('H') : boxId !== 'sleeve';
+    const hasRim = pKeys.size > 0 ? pKeys.has('rim') : boxId === 'trayhollowwall';
+    const hasTopfold = pKeys.size > 0 ? pKeys.has('topfold') : boxId === 'paperbag';
+    const hasHandle = pKeys.size > 0 ? (pKeys.has('hw') || pKeys.has('hh')) : boxId === 'paperbag';
+
+    document.getElementById('row-L')?.classList.remove('is-hidden');
+    document.getElementById('row-W')?.classList.remove('is-hidden');
+    if (savedState[boxId].L !== undefined) document.getElementById('inp-L').value = savedState[boxId].L;
+    if (savedState[boxId].W !== undefined) document.getElementById('inp-W').value = savedState[boxId].W;
+
+    if (hasH) {
       document.getElementById('row-H')?.classList.remove('is-hidden');
-      if (savedState[boxId].L !== undefined) document.getElementById('inp-L').value = savedState[boxId].L;
-      if (savedState[boxId].W !== undefined) document.getElementById('inp-W').value = savedState[boxId].W;
       if (savedState[boxId].H !== undefined) document.getElementById('inp-H').value = savedState[boxId].H;
     }
 
@@ -1483,12 +1489,15 @@ export function initEventListeners() {
       document.getElementById('inp-bleed').value = savedState[boxId].bleed;
     }
 
-    if (boxId === 'trayhollowwall') {
+    if (hasRim) {
       document.getElementById('row-rim')?.classList.remove('is-hidden');
       if (savedState[boxId].rim !== undefined) document.getElementById('inp-rim').value = savedState[boxId].rim;
-    } else if (boxId === 'paperbag') {
+    }
+    if (hasTopfold) {
       document.getElementById('row-topfold')?.classList.remove('is-hidden');
       if (savedState[boxId].topfold !== undefined) document.getElementById('inp-topfold').value = savedState[boxId].topfold;
+    }
+    if (hasHandle) {
       document.getElementById('paperbag-options')?.classList.remove('is-hidden');
       setIsHandleActive(Boolean(savedState[boxId].handle));
       const togHandle = document.getElementById('tog-handle');
