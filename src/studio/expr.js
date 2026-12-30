@@ -204,7 +204,7 @@ export function parseExpr(raw) {
         const fnName = t.value.toLowerCase();
         const spec = ALLOWED_FUNCS[fnName];
         if (!spec) {
-          throw new Error(`Fungsi "${t.value}" tidak didukung (gunakan min, max, round, floor, ceil, abs, clamp, sqrt, hypot, pow, sin/cos/tan/atan/atan2, sind/cosd/tand/atand/atan2d, deg, rad)`);
+          throw new Error(`Fungsi "${t.value}" tidak didukung (gunakan min, max, round, floor, ceil, abs, clamp, sqrt, hypot, pow, sin/cos/tan/atan/atan2, sind/cosd/tand/atand/atan2d, deg, rad, ifgt, ifge, iflt, ifle, ifeq)`);
         }
         const args = [];
         if (peek() && !(peek().type === 'punct' && peek().value === ')')) {
@@ -703,4 +703,61 @@ export function evalCondition(cond, scope = {}) {
     if (andOk) return true;
   }
   return false;
+}
+
+/**
+ * Validate a boolean condition string using the exact clause grammar of evalCondition().
+ * @returns {{ ok: boolean, error: string|null }}
+ */
+export function validateCondition(cond, allowedVars = null) {
+  if (cond === undefined || cond === null || cond === '' || cond === true || cond === false) {
+    return { ok: true, error: null };
+  }
+  if (typeof cond === 'number') {
+    return Number.isFinite(cond)
+      ? { ok: true, error: null }
+      : { ok: false, error: 'Kondisi angka tidak valid' };
+  }
+
+  const str = String(cond).trim();
+  if (!str || str === 'true' || str === 'false') {
+    return { ok: true, error: null };
+  }
+
+  const orClauses = str.split('||');
+  for (const orPart of orClauses) {
+    if (!orPart.trim()) {
+      return { ok: false, error: 'Kondisi sebelum/sesudah "||" tidak boleh kosong' };
+    }
+    const andClauses = orPart.split('&&');
+    for (const rawAtom of andClauses) {
+      let atom = rawAtom.trim();
+      if (!atom) {
+        return { ok: false, error: 'Kondisi sebelum/sesudah "&&" tidak boleh kosong' };
+      }
+      while (atom.startsWith('!') && !atom.startsWith('!=')) {
+        atom = atom.slice(1).trim();
+      }
+      if (!atom) {
+        return { ok: false, error: 'Kondisi tidak boleh kosong' };
+      }
+      const cmpMatch = atom.match(/^(.*?)(>=|<=|!=|==|>|<)(.*)$/);
+      if (cmpMatch) {
+        const lhs = cmpMatch[1].trim();
+        const rhs = cmpMatch[3].trim();
+        if (!lhs || !rhs) {
+          return { ok: false, error: `Perbandingan "${cmpMatch[2]}" belum lengkap` };
+        }
+        const rLhs = validateExpr(lhs, allowedVars);
+        if (!rLhs.ok) return { ok: false, error: rLhs.error };
+        const rRhs = validateExpr(rhs, allowedVars);
+        if (!rRhs.ok) return { ok: false, error: rRhs.error };
+      } else {
+        const res = validateExpr(atom, allowedVars);
+        if (!res.ok) return { ok: false, error: res.error };
+      }
+    }
+  }
+
+  return { ok: true, error: null };
 }

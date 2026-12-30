@@ -187,7 +187,7 @@ export function fitCameraToCarton() {
   requestRender();
 }
 
-export function updateCarton3D(boxId, values, options = {}) {
+export function updateCarton3DFromRig(rig, options = {}) {
   if (!THREE || !cartonHolder) return null;
   stopFoldAnimation();
 
@@ -197,14 +197,9 @@ export function updateCarton3D(boxId, values, options = {}) {
     activeAssembly = null;
   }
 
-  if (!supports3DFold(boxId)) {
+  if (!rig || !rig.root) {
     lastBoxId = null;
     requestRender();
-    return { supported: false };
-  }
-
-  const rig = getFoldRig(boxId, values, options.caliper);
-  if (!rig) {
     return { supported: false };
   }
 
@@ -220,7 +215,6 @@ export function updateCarton3D(boxId, values, options = {}) {
   }
   const clash = activeAssembly.setFoldProgress(currentProgress);
 
-  // Center assembly horizontally around world origin at current fold state
   const box = new THREE.Box3().setFromObject(activeAssembly.rootWrapper);
   if (!box.isEmpty()) {
     const center = box.getCenter(new THREE.Vector3());
@@ -229,8 +223,9 @@ export function updateCarton3D(boxId, values, options = {}) {
     activeAssembly.rootWrapper.position.y -= box.min.y;
   }
 
-  if (boxId !== lastBoxId || options.forceFit) {
-    lastBoxId = boxId;
+  const rigKey = options.rigKey || '__custom_rig__';
+  if (rigKey !== lastBoxId || options.forceFit) {
+    lastBoxId = rigKey;
     fitCameraToCarton();
   } else if (gridHelper) {
     gridHelper.position.y = -1.2;
@@ -241,10 +236,29 @@ export function updateCarton3D(boxId, values, options = {}) {
     supported: true,
     progress: currentProgress,
     isPlaying,
-    clash
+    clash,
+    diagnostics: rig.diagnostics || null
   };
   if (onStateCallback) onStateCallback(statePayload);
   return statePayload;
+}
+
+export function updateCarton3D(boxId, values, options = {}) {
+  if (!THREE || !cartonHolder) return null;
+  if (!supports3DFold(boxId)) {
+    stopFoldAnimation();
+    if (activeAssembly) {
+      cartonHolder.remove(activeAssembly.rootWrapper);
+      activeAssembly.dispose();
+      activeAssembly = null;
+    }
+    lastBoxId = null;
+    requestRender();
+    return { supported: false };
+  }
+
+  const rig = getFoldRig(boxId, values, options.caliper, options);
+  return updateCarton3DFromRig(rig, { ...options, rigKey: boxId });
 }
 
 export function setFoldProgress3D(progress01) {
