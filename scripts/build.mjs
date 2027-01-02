@@ -7,7 +7,7 @@ const distDir = path.join(root, 'dist');
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 
-const STATIC_FILES = ['index.html', 'styles.css', 'tokens.css', 'favicon.svg', '.htaccess'];
+const STATIC_FILES = ['index.html', 'styles.css', 'tokens.css', 'favicon.svg', 'manifest.webmanifest', 'sw.js', '.htaccess'];
 const STATIC_DIRS = ['src', 'tools'];
 
 const animeVendorSrc = path.join(root, 'node_modules/animejs/dist/bundles/anime.esm.min.js');

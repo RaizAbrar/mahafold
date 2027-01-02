@@ -2889,18 +2889,107 @@ export function initEventListeners() {
     manager3d: document.getElementById('view-studio-3d')
   };
 
+  const handleRemotePackageImport = async (rawUrl) => {
+    if (!rawUrl) {
+      navigate('#/dieline', { replace: true });
+      return;
+    }
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      showImportBanner(t('pkg.remoteInvalidUrl'), { warn: true });
+      navigate('#/dieline', { replace: true });
+      return;
+    }
+    const isLocalHttp = parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) {
+      showImportBanner(t('pkg.remoteInvalidUrl'), { warn: true });
+      navigate('#/dieline', { replace: true });
+      return;
+    }
+
+    const dlg = document.getElementById('pkg-remote-import-dialog');
+    const descEl = document.getElementById('pkg-remote-desc');
+    if (descEl) descEl.textContent = t('pkg.remoteDesc', { origin: parsed.origin });
+
+    const approved = !dlg || typeof dlg.showModal !== 'function'
+      ? false
+      : await new Promise(resolve => {
+        const btnCancel = document.getElementById('btn-pkg-remote-cancel');
+        const btnConfirm = document.getElementById('btn-pkg-remote-confirm');
+        let done = false;
+        const finish = (ok) => {
+          if (done) return;
+          done = true;
+          btnCancel?.removeEventListener('click', onCancel);
+          btnConfirm?.removeEventListener('click', onConfirm);
+          dlg.removeEventListener('cancel', onDlgCancel);
+          if (dlg.open) dlg.close();
+          resolve(ok);
+        };
+        const onCancel = () => finish(false);
+        const onConfirm = () => finish(true);
+        const onDlgCancel = (e) => { e.preventDefault(); finish(false); };
+        btnCancel?.addEventListener('click', onCancel);
+        btnConfirm?.addEventListener('click', onConfirm);
+        dlg.addEventListener('cancel', onDlgCancel);
+        dlg.showModal();
+      });
+
+    navigate('#/dieline', { replace: true });
+    if (!approved) return;
+
+    try {
+      showImportBanner(`Downloading package from ${parsed.hostname}...`);
+      const resp = await fetch(parsed.href, { mode: 'cors' });
+      if (!resp.ok) {
+        showImportBanner(t('pkg.remoteFetchFail', { status: resp.status }), { warn: true });
+        return;
+      }
+      const text = await resp.text();
+      let res = importTemplatePackage(text, { onConflict: 'ask' });
+      if (res.conflict) {
+        const decision = await promptPackageConflict(res, false);
+        res = importTemplatePackage(text, { onConflict: decision.action });
+      }
+      if (res.ok) {
+        renderCatalogGrid();
+        if (typeof renderMgrList === 'function') {
+          selectedMgrBoxId = res.id;
+          renderMgrList();
+        }
+        showImportBanner(t('pkg.imported', { label: res.label, id: res.id }), { openId: res.id });
+      } else if (res.skipped) {
+        showImportBanner(t('pkg.batchPartial', { ok: 0, total: 1, skipped: 1, failed: 0 }));
+      } else {
+        showImportBanner(res.error || 'Failed to import template package.', { warn: true });
+      }
+    } catch (err) {
+      showImportBanner(err?.message || t('pkg.remoteFetchFail', { status: 'network' }), { warn: true });
+    }
+  };
+
   const applyActiveRoute = (route = parseRoute()) => {
     // Close any open modal dialog (e.g. Export modal) when navigating between SPA views
     document.querySelectorAll('dialog[open]').forEach(dlg => {
       try { dlg.close(); } catch { /* ignore */ }
     });
+    const effectiveView = route.view === 'import' ? 'catalog' : route.view;
     Object.entries(views).forEach(([key, sec]) => {
       if (!sec) return;
-      sec.hidden = key !== route.view;
+      sec.hidden = key !== effectiveView;
     });
-    document.body.classList.toggle('is-editor-view', route.view === 'editor');
-    if (route.view === 'editor') {
+    document.body.classList.toggle('is-editor-view', effectiveView === 'editor');
+    if (effectiveView === 'editor') {
       document.getElementById('maha-crosshair')?.classList.add('is-hidden');
+    }
+
+    if (route.view === 'import') {
+      renderCatalogGrid();
+      requestAnimationFrame(() => syncRulerCarriage());
+      handleRemotePackageImport(route.pkgUrl);
+      return;
     }
 
     if (route.view === 'hub') {

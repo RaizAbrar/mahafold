@@ -1,0 +1,18 @@
+{
+  "name": "MAHAFOLD — Parametric Packaging Engineering Suite",
+  "short_name": "MAHAFOLD",
+  "description": "Offline-capable 2D/3D parametric packaging dieline generator, CAD blueprint studio, and .mahafold.json template workspace.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ECE9E3",
+  "theme_color": "#0B8E9B",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
